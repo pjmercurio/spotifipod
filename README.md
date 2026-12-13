@@ -8,8 +8,8 @@ The original Spotify client is still in the code but turned off (`SPOTIFY_ENABLE
 [`frontend/features.py`](frontend/features.py)).
 
 <p>
-  <img src="docs/screenshots/menu-ipod.png" width="320" alt="Home menu, iPod theme">
-  <img src="docs/screenshots/menu-glass.jpg" width="320" alt="Home menu, Glass theme">
+  <img src="docs/screenshots/framed/menu-ipod.png" width="230" alt="Home menu, iPod theme">
+  <img src="docs/screenshots/framed/menu-glass.png" width="230" alt="Home menu, Glass theme">
 </p>
 
 ## Features
@@ -32,7 +32,7 @@ skip 10 seconds, the wheel sets the volume and menu closes the video. Shorts are
 account or API key needed.
 
 ### Vinyl Stream
-<img src="docs/screenshots/vinyl-stream.jpg" width="320" align="right" alt="Vinyl Stream">
+<img src="docs/screenshots/framed/vinyl-stream.png" width="230" align="right" alt="Vinyl Stream">
 
 Opens [Paul's Live Vinyl Stream](https://paulmercur.io/vinyl-streamer/) full screen.
 Play/pause swings the tonearm onto the record, which starts the stream, and lifts it off
@@ -45,10 +45,10 @@ chart from the nearest NOAA station, and a 5-day surf forecast. Location comes f
 network; the tide station and surf spot can be pinned in `features.py`.
 
 <p>
-  <img src="docs/screenshots/weather-now.png" width="320" alt="Weather now">
-  <img src="docs/screenshots/weather-weekly.png" width="320" alt="Weekly forecast">
-  <img src="docs/screenshots/weather-tides.png" width="320" alt="Tide chart">
-  <img src="docs/screenshots/weather-surf.png" width="320" alt="Surf forecast">
+  <img src="docs/screenshots/framed/weather-now.png" width="195" alt="Weather now">
+  <img src="docs/screenshots/framed/weather-weekly.png" width="195" alt="Weekly forecast">
+  <img src="docs/screenshots/framed/weather-tides.png" width="195" alt="Tide chart">
+  <img src="docs/screenshots/framed/weather-surf.png" width="195" alt="Surf forecast">
 </p>
 
 ### Pier Cam
@@ -60,9 +60,9 @@ Four original games, with best scores saved:
 | | |
 |---|---|
 | **Sky Guard**: turn the turret with the wheel and stop the parachutists landing. | **Subhunt**: slide the destroyer along the surface and drop depth charges on the subs. |
-| <img src="docs/screenshots/skyguard.png" width="320" alt="Sky Guard"> | <img src="docs/screenshots/subhunt.png" width="320" alt="Subhunt"> |
+| <img src="docs/screenshots/framed/skyguard.png" width="230" alt="Sky Guard"> | <img src="docs/screenshots/framed/subhunt.png" width="230" alt="Subhunt"> |
 | **Rebound**: a brick-breaker; clear each wall with the paddle. | **Solitaire**: Klondike, draw one; select picks up and drops cards, play sends a card home. |
-| <img src="docs/screenshots/rebound.png" width="320" alt="Rebound"> | <img src="docs/screenshots/solitaire.png" width="320" alt="Solitaire"> |
+| <img src="docs/screenshots/framed/rebound.png" width="230" alt="Rebound"> | <img src="docs/screenshots/framed/solitaire.png" width="230" alt="Solitaire"> |
 
 ### Settings and system
 - **Themes**: iPod (classic white and blue), Glass, and the original Spotify look.
