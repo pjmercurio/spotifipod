@@ -1,9 +1,33 @@
 import spotify_manager
+import weather
+import marine
+import settings
+import system_info
+import skyguard
+import subhunt
+import rebound
+import solitaire
+import news
+import youtube
+import vinyl
+import themes
+import features
+import local_music
+import music_player
+import wifi
+import podcasts
+import podcast_player
+import bt_audio
 import re as re
-from functools import lru_cache 
+from functools import lru_cache
+import time
+import tkinter as tk
 import subprocess
+import threading
 from sys import platform
-from wifi import Cell
+# from wifi import Cell
+# if (platform != "darwin"):
+#     import bluetooth
 
 MENU_PAGE_SIZE = 6
 
@@ -12,6 +36,11 @@ SPLASH_RENDER_TYPE = -1
 MENU_RENDER_TYPE = 0
 NOW_PLAYING_RENDER = 1
 SEARCH_RENDER = 2
+WEATHER_RENDER = 3
+PIERCAM_RENDER = 4
+SYSTEM_RENDER = 5
+GAME_RENDER = 6
+NEWS_RENDER = 7
 
 # Menu line item types
 LINE_NORMAL = 0
@@ -19,8 +48,45 @@ LINE_HIGHLIGHT = 1
 LINE_TITLE = 2
 
 # spotify_manager.refresh_devices()
+def _online(timeout=3):
+    import socket
+    try:
+        socket.create_connection(("api.spotify.com", 443), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
 def start_refresh(queue):
-    spotify_manager.refresh_data(queue)
+    music_player.stop_all_players()
+    if not features.SPOTIFY_ENABLED:
+        try:
+            local_music.load()
+        except Exception as e:
+            print(f"Music index failed: {type(e).__name__}: {e}")
+        queue.put("done")
+        return
+    # Never let startup wait on the internet: go straight to the menu when
+    # offline and load the Spotify library in the background once online.
+    if not _online():
+        print("Offline at startup: showing the menu, will load library when online")
+        queue.put("done")
+        def wait_then_load():
+            import time, queue as queue_module
+            while not _online():
+                time.sleep(20)
+            print("Online now: loading Spotify library")
+            try:
+                spotify_manager.refresh_data(queue_module.Queue())
+            except Exception as e:
+                print(f"Library load failed: {type(e).__name__}: {e}")
+        threading.Thread(target=wait_then_load, daemon=True).start()
+        return
+    try:
+        spotify_manager.refresh_data(queue)
+    except Exception as e:
+        print(f"Library load failed: {type(e).__name__}: {e}")
+    finally:
+        queue.put("done")
 
 class LineItem():
     def __init__(self, title = "", line_type = LINE_NORMAL, show_arrow = False):
@@ -43,7 +109,9 @@ class MenuRendering(Rendering):
         self.page_start = page_start
         self.total_count = total_count
         self.now_playing = spotify_manager.DATASTORE.now_playing
-        self.has_internet = spotify_manager.has_internet
+        # top-bar icons: actual Wi-Fi link and Bluetooth audio connection
+        self.has_internet = wifi.is_connected()
+        self.has_bluetooth = bt_audio.bluetooth_connected()
 
 class NowPlayingRendering(Rendering):
     def __init__(self):
@@ -132,6 +200,7 @@ class SearchPage():
         active_char = ' ' if self.live_render.active_char == 26 \
           else chr(self.live_render.active_char + ord('a')) 
         self.live_render.query += active_char
+        self.live_render.active_char = 0
         self.live_render.refresh()
 
     def nav_play(self):
@@ -197,10 +266,10 @@ class NowPlayingPage():
         spotify_manager.run_async(lambda: self.toggle_play()) 
 
     def nav_up(self):
-        pass
+        bt_audio.change_volume(+1)   # wheel clockwise: louder
 
     def nav_down(self):
-        pass
+        bt_audio.change_volume(-1)   # wheel counter-clockwise: quieter
 
     def nav_select(self):
         return self
@@ -261,6 +330,35 @@ class MenuPage():
             if (self.page_start == 1):
                 self.page_start = 0
         self.index = self.index - jump
+
+    # def nav_up(self):
+    #     """ Scroll up in the menu. """
+    #     max_visible_items = 8 if isinstance(self, RootPage) else 6  # 🔥 Different limits for StartPage
+    #     jump = self.get_index_jump_up()
+
+    #     if self.index >= self.total_size() - jump:
+    #         return  # Prevent going past last item
+
+    #     if self.index >= self.page_start + max_visible_items - jump:
+    #         self.page_start += jump  # 🔥 Enable scrolling down
+
+    #     self.index += jump  # Move selection up
+
+    # def nav_down(self):
+    #     """ Scroll down in the menu. """
+    #     max_visible_items = 8 if isinstance(self, RootPage) else 6  # 🔥 Different limits for StartPage
+    #     jump = self.get_index_jump_down()
+
+    #     if self.index <= (jump - 1):
+    #         return  # Prevent going past first item
+
+    #     if self.index <= self.page_start + (jump - 1):
+    #         self.page_start -= jump  # 🔥 Enable scrolling up
+    #         if self.page_start == 1:
+    #             self.page_start = 0
+
+    #     self.index -= jump  # Move selection down
+
 
     def nav_select(self):
         return self.page_at(self.index)
@@ -507,94 +605,1278 @@ class PlaceHolderPage(MenuPage):
     def __init__(self, header, previous_page, has_sub_page=True, is_title = False):
         super().__init__(header, previous_page, has_sub_page, is_title)
 
-class WifiPage(MenuPage):
+class BluetoothPage(MenuPage):
     def __init__(self, previous_page):
-        super().__init__("WiFi Network", previous_page, has_sub_page=True)
+        super().__init__("Bluetooth", previous_page, has_sub_page=True)
         self.is_title = False
-        self.networks = self.get_available_networks()
+        self.loaded = False
+        self.devices = [("Scanning...", "")]
 
-    def get_available_networks(self):
-        if platform == "darwin":
-            try:
-                cmd = ["/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport", "-s"]
-                result = subprocess.run(cmd, capture_output=True, text=True).stdout
-                networks = [line.split()[0] for line in result.splitlines()[1:]]  # skipping the header
-                networks.sort()
-                return networks
-            except:
-                print("Error fetching WiFi networks.")
-                return []
-        else:
-            try:
-                result = subprocess.check_output(["sudo", "iwlist", "wlan0", "scan"])
-                result = result.decode("utf-8")  # Convert bytes to string
-                networks = [line.split('ESSID:"')[1].split('"')[0] for line in result.split('\n') if "ESSID:" in line]
-                networks.sort()
-                return networks
-            except:
-                print("Error fetching WiFi networks.")
-                return []
+    def get_available_devices(self):
+        if self.loaded:
+            return
+
+        def scan():
+            if (platform == "darwin"):
+                print("Scanning for bluetooth devices on Mac...")
+                try:
+                    result = subprocess.run(["blueutil", "--paired"], capture_output=True, text=True)
+                    lines = result.stdout.strip().split("\n")
+                    
+                    devices = []
+                    for line in lines:
+                        mac_match = re.search(r"address: ([\w-]+)", line)
+                        name_match = re.search(r'name: "(.*?)"', line)
+                        
+                        if mac_match and name_match:
+                            mac_address = mac_match.group(1)
+                            name = name_match.group(1)
+                            devices.append((name, mac_address))
+
+                except Exception as e:
+                    print(f"Error scanning Bluetooth devices: {e}")
+                    return []
+            else:
+                try:
+                    found = bt_audio.scan(10)
+                except Exception as e:
+                    print(f"Error discovering Bluetooth devices on Raspberry Pi: {e}")
+                    found = []
+                labels = {"connected": " (connected)", "paired": " (paired)", "": ""}
+                devices = [(name + labels[status], mac) for name, mac, status in found]
+                if not devices:
+                    devices = [("No devices found", "")]
+                self.devices = devices
+                self.loaded = True
+                self.refresh_ui()
+                return
+
+            devices.sort()
+            self.devices = devices
+            self.loaded = True
+            self.refresh_ui()
+
+        # 🛠️ Run scanning in a separate thread so UI updates immediately
+        threading.Thread(target=scan, daemon=True).start()
     
     def get_title(self):
-        return "Wifi Network"
+        return "Bluetooth"
 
     def total_size(self):
-        return len(self.networks)
+        return len(self.devices)
 
     def page_at(self, index):
-        network_name = self.networks[index]
-        return NetworkDetailPage(self, network_name)
+        """Returns a BluetoothDetailPage matching the styling of NetworkDetailPage."""
+        name, mac_address = self.devices[index]
+        return BluetoothDetailPage(self, name, mac_address)
 
-    def connect_to_network(self, network_name):
-        # Implement this method to connect to a selected WiFi network.
-        print(f"Connecting to {network_name}...")
+    def nav_select(self):
+        """Choosing a device opens its page and starts pairing/connecting immediately."""
+        name, mac_address = self.devices[self.index]
+        if not mac_address:  # "Scanning..." / "No devices found"
+            return self
+        detail = self.page_at(self.index)
+        detail.nav_select()
+        return detail
+    
+    def nav_back(self):
+        self.loaded = False
+        self.devices = [("Scanning...", "")]
+        return super().nav_back()
 
     def render(self):
-        r = super().render()
-        return r
+        self.get_available_devices()
+        return super().render()
     
-class NetworkDetailPage(MenuPage):
-    def __init__(self, previous_page, network_name):
-        super().__init__(network_name, previous_page, has_sub_page=False)  
-        self.network_name = network_name
+    def refresh_ui(self):
+        """Forces UI update when device list is ready."""
+        self.live_render = self.render()
+    
+class BluetoothDetailPage(MenuPage):
+    def __init__(self, previous_page, device_name, mac_address=""):
+        super().__init__(device_name, previous_page, has_sub_page=False)
+        self.device_name = device_name
+        self.mac_address = mac_address
+        self.status_message = "Starting..." if mac_address else ""
+
+    def update_status(self, message):
+        self.status_message = message
+        self.refresh_ui()
 
     def get_title(self):
-        return self.network_name
+        return f"{self.device_name} ({self.mac_address})"
 
     def total_size(self):
-        return 0  # Since we're not listing anything for now.
+        return 0
+    
+    def pair_device(self):
+        """Attempts to pair with the selected Bluetooth device."""
+        if not self.mac_address:
+            self.update_status("No valid MAC address.")
+            print("No valid MAC address for pairing.")
+            return
 
-    def page_at(self, index):
-        # Nothing to return for now since it's a blank page.
-        pass
+        self.update_status("Pairing...")
+        
+        print(f"Attempting to pair with {self.device_name} ({self.mac_address})...")
+        
+        # Open Bluetooth preferences (macOS doesn't allow direct pairing via command line)
+        subprocess.run(["open", "x-apple.systempreferences:com.apple.preferences.Bluetooth"])
+        self.update_status("Manually select in Bluetooth settings.")
+        print(f"Manually select {self.device_name} in the macOS Bluetooth menu to complete pairing.")
+
+    def pair_device_linux(self):
+        """Pair, trust and connect the device, then send Spotify audio to it."""
+        if not self.mac_address:
+            self.update_status("Nothing to connect.")
+            return
+        if getattr(self, "busy", False):
+            return
+        self.busy = True
+
+        def pair():
+            try:
+                bt_audio.pair_and_connect(self.mac_address, self.update_status)
+            except Exception as e:
+                print(f"Bluetooth connect error: {e}")
+                self.update_status("Error. Try again.")
+            finally:
+                self.busy = False
+
+        threading.Thread(target=pair, daemon=True).start()
+
+    def nav_select(self):
+        """Trigger pairing when the user presses select."""
+        self.pair_device() if platform == "darwin" else self.pair_device_linux()
+        return self  # Stay on the page while pairing happens
 
     def render(self):
-        # For now, let's just inherit the base rendering of MenuPage.
+        """Render the page with the status message."""
+        lines = [LineItem(self.status_message, LINE_NORMAL)]
+        return MenuRendering(header=self.get_title(), lines=lines)
+    
+    def refresh_ui(self):
+        """Triggers UI update."""
+        self.live_render = self.render()
+
+    # def render(self):
+    #     print(f"Selected: {self.device_name} ({self.mac_address})")
+    #     self.pair_device() if platform == "darwin" else self.pair_device_linux()
+    #     return super().render()
+
+
+
+# ---------------------------------------------------------------------------
+# Internet podcasts (Apple directory + RSS feeds, played with mpv)
+# ---------------------------------------------------------------------------
+class AsyncListPage(MenuPage):
+    """A menu whose items load in the background, showing "Loading..." meanwhile."""
+    def __init__(self, header, previous_page):
+        super().__init__(header, previous_page, has_sub_page=True)
+        self.items = None
+        self.message = "Loading..."
+        self.loading = False
+
+    def load_items(self):
+        return []
+
+    def item_page(self, index):
+        return None
+
+    def _load(self):
+        try:
+            items = self.load_items()
+            self.message = getattr(self, "empty_message", "Nothing here yet") if not items else ""
+            self.items = items
+        except Exception as e:
+            print(f"{self.header}: loading failed: {type(e).__name__}: {e}")
+            self.message = "Couldn't load. Try again."
+            self.items = []
+        self.loading = False
+
+    def reload(self):
+        self.items = None
+        self.message = "Loading..."
+        self.index = 0
+        self.page_start = 0
+
+    def total_size(self):
+        return len(self.items) if self.items else 1
+
+    def page_at(self, index):
+        if not self.items:
+            return PlaceHolderPage(self.message, self, has_sub_page=False)
+        return self.item_page(index)
+
+    def nav_select(self):
+        if not self.items:
+            if self.message.startswith("Couldn"):
+                self.reload()  # select retries after an error
+            return self
+        return self.item_page(self.index)
+
+    def render(self):
+        if self.items is None and not self.loading:
+            self.loading = True
+            threading.Thread(target=self._load, daemon=True).start()
         return super().render()
 
 
+WIFI_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !@#$%&*-_.?+=/:;,'\"()[]~^<>{}|\\`"
+
+
+class WifiPasswordRendering(SearchRendering):
+    def __init__(self, network_name):
+        super().__init__("", 0)
+        self.title = "Password"
+        self.status = "for " + network_name[:18]
+
+    def get_active_char(self):
+        c = WIFI_CHARS[self.active_char]
+        return "spc" if c == " " else c
+
+    def refresh(self):
+        if not self.callback:
+            return
+        # show the end of long passwords so the newest letters stay visible
+        self.callback(self.query[-14:], self.get_active_char(), self.loading, None)
+
+
+class WifiPasswordPage(SearchPage):
+    """Wheel picks a character, >> adds it, << deletes, select joins."""
+    def __init__(self, previous_page, network):
+        super().__init__(previous_page)
+        self.network = network
+        self.header = "Password"
+        self.live_render = WifiPasswordRendering(network["ssid"])
+
+    def nav_next(self):
+        if len(self.live_render.query) >= 63:
+            return
+        self.live_render.query += WIFI_CHARS[self.live_render.active_char]
+        self.live_render.refresh()
+
+    def nav_up(self):
+        self.live_render.active_char = (self.live_render.active_char + 1) % len(WIFI_CHARS)
+        self.live_render.refresh()
+
+    def nav_down(self):
+        self.live_render.active_char = (self.live_render.active_char - 1) % len(WIFI_CHARS)
+        self.live_render.refresh()
+
+    def nav_select(self):
+        if not self.live_render.query:
+            return self
+        page = WifiConnectPage(self.previous_page, self.network)
+        page.start(self.live_render.query)
+        return page
+
+
+class WifiConnectPage(MenuPage):
+    def __init__(self, previous_page, network):
+        super().__init__(network["ssid"], previous_page, has_sub_page=True)
+        self.network = network
+        self.status_message = "Connected" if network.get("connected") else ""
+        self.busy = False
+        self.failed = False
+
+    def update_status(self, message):
+        self.status_message = message
+
+    def start(self, password=None):
+        if self.busy:
+            return
+        self.busy = True
+        self.failed = False
+
+        def run():
+            ok = False
+            try:
+                ok = wifi.connect(self.network["ssid"], password, self.network.get("secure", True),
+                                  self.update_status)
+            except Exception as e:
+                print(f"Wi-Fi connect error: {type(e).__name__}: {e}")
+                self.update_status("Error. Try again.")
+            self.failed = not ok
+            self.busy = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def total_size(self):
+        return 0
+
+    def nav_select(self):
+        if not self.busy and self.failed and self.network.get("secure", True):
+            return WifiPasswordPage(self.previous_page, self.network)
+        return self
+
+    def render(self):
+        lines = [LineItem(self.status_message, LINE_NORMAL)]
+        if not self.busy and self.failed and self.network.get("secure", True):
+            lines.append(LineItem("Select to type password", LINE_NORMAL))
+        return MenuRendering(header=self.header, lines=lines)
+
+
+class WifiPage(AsyncListPage):
+    """Networks in range. Select one to join; asks for a password if needed."""
+    def __init__(self, previous_page):
+        super().__init__("Wi-Fi", previous_page)
+        self.message = "Scanning..."
+
+    def reload(self):
+        super().reload()
+        self.message = "Scanning..."
+
+    def load_items(self):
+        nets = wifi.scan()
+        return [None] + nets if nets else []
+
+    def item_page(self, index):
+        n = self.items[index]
+        if n is None:
+            return PlaceHolderPage("Scan again", self, has_sub_page=False)
+        label = n["ssid"] + (" (connected)" if n["connected"] else " (saved)" if n["saved"] else "")
+        return PlaceHolderPage(label, self)
+
+    def nav_select(self):
+        if not self.items:
+            if not self.loading:
+                self.reload()
+            return self
+        n = self.items[self.index]
+        if n is None:
+            self.reload()
+            return self
+        if n["connected"]:
+            return WifiConnectPage(self, n)
+        if n["saved"] or not n["secure"]:
+            page = WifiConnectPage(self, n)
+            page.start()
+            return page
+        return WifiPasswordPage(self, n)
+
+
+# ---------------------------------------------------------------------------
+# Local music library (MUSIC_DIR/<Artist>/<Album>/<songs>, see local_music.py)
+# ---------------------------------------------------------------------------
+class LocalTrackListPage(AsyncListPage):
+    """Songs; selecting one plays the whole list from there."""
+    empty_message = "No songs"
+
+    def __init__(self, header, previous_page, tracks_fn, context="", show_artist=False):
+        super().__init__(header, previous_page)
+        self.tracks_fn = tracks_fn
+        self.context = context or header
+        self.show_artist = show_artist
+
+    def load_items(self):
+        return self.tracks_fn()
+
+    def item_page(self, index):
+        track = self.items[index]
+        queue = self.items
+        context = self.context
+
+        def start():
+            music_player.play(queue, index, context)
+            spotify_manager.playback_started()
+        command = NowPlayingCommand(lambda: spotify_manager.run_async(start))
+        title = "%s - %s" % (track.title, track.artist) if self.show_artist else track.title
+        return NowPlayingPage(self, title, command)
+
+
+class LocalArtistPage(AsyncListPage):
+    """One artist: All Songs, then each album."""
+    def __init__(self, artist, previous_page):
+        super().__init__(artist.name, previous_page)
+        self.artist = artist
+
+    def load_items(self):
+        return [None] + self.artist.albums
+
+    def item_page(self, index):
+        item = self.items[index]
+        if item is None:
+            return LocalTrackListPage("All Songs", self, lambda: self.artist.tracks, self.artist.name)
+        return LocalTrackListPage(item.name, self, lambda: item.tracks)
+
+
+class LocalArtistsPage(AsyncListPage):
+    empty_message = "Add music to ~/Music/iPod Music"
+
+    def __init__(self, previous_page):
+        super().__init__("Artists", previous_page)
+
+    def load_items(self):
+        return local_music.artists()
+
+    def item_page(self, index):
+        return LocalArtistPage(self.items[index], self)
+
+
+class LocalAlbumsPage(AsyncListPage):
+    empty_message = "Add music to ~/Music/iPod Music"
+
+    def __init__(self, previous_page):
+        super().__init__("Albums", previous_page)
+
+    def load_items(self):
+        return local_music.albums()
+
+    def item_page(self, index):
+        album = self.items[index]
+        return LocalTrackListPage(album.name, self, lambda: album.tracks)
+
+
+class LocalSongsPage(LocalTrackListPage):
+    empty_message = "Add music to ~/Music/iPod Music"
+
+    def __init__(self, previous_page):
+        super().__init__("Songs", previous_page, local_music.songs, "All Songs", show_artist=True)
+
+class PodcastsHomePage(MenuPage):
+    def __init__(self, previous_page):
+        super().__init__("Podcasts", previous_page, has_sub_page=True)
+        self.pages = [MyPodcastsPage(self), TopPodcastsPage(self), PodcastSearchPage(self)]
+
+    def total_size(self):
+        return len(self.pages)
+
+    def page_at(self, index):
+        return self.pages[index]
+
+    def nav_select(self):
+        page = self.pages[self.index]
+        if isinstance(page, AsyncListPage):
+            page.reload()  # fresh list each time it is opened
+        return page
+
+
+class PodcastShowListPage(AsyncListPage):
+    def __init__(self, header, previous_page, shows=None):
+        super().__init__(header, previous_page)
+        self.fixed_shows = shows
+        if shows is not None:
+            self.items = shows
+            self.message = "No podcasts found" if not shows else ""
+
+    def reload(self):
+        if self.fixed_shows is None:
+            super().reload()
+
+    def item_page(self, index):
+        return PodcastShowPage(self.items[index], self)
+
+
+class MyPodcastsPage(PodcastShowListPage):
+    def __init__(self, previous_page):
+        super().__init__("My Podcasts", previous_page)
+
+    def load_items(self):
+        shows = podcasts.my_shows()
+        if not shows:
+            self.message = "Play a show to add it"
+        return shows
+
+
+class TopPodcastsPage(PodcastShowListPage):
+    def __init__(self, previous_page):
+        super().__init__("Top Podcasts", previous_page)
+
+    def load_items(self):
+        return podcasts.top_shows(50)
+
+
+class PodcastShowPage(AsyncListPage):
+    def __init__(self, show, previous_page):
+        super().__init__(show.name, previous_page)
+        self.show = show
+
+    def load_items(self):
+        return podcasts.episodes(self.show, 50)
+
+    def item_page(self, index):
+        episode = self.items[index]
+        total = len(self.items)
+        show = self.show
+
+        def start():
+            podcasts.remember_show(show)
+            podcast_player.play(episode, index + 1, total)
+            spotify_manager.podcast_started()
+
+        command = NowPlayingCommand(lambda: spotify_manager.run_async(start))
+        return NowPlayingPage(self, episode.title, command)
+
+
+class PodcastSearchPage(SearchPage):
+    def __init__(self, previous_page):
+        super().__init__(previous_page)
+        self.header = "Search Podcasts"
+
+    def run_search(self, query):
+        self.live_render.loading = True
+        self.live_render.refresh()
+        try:
+            results = podcasts.search(query.strip(), 25) if query.strip() else []
+        except Exception as e:
+            print(f"Podcast search failed: {type(e).__name__}: {e}")
+            results = []
+        self.live_render.results = results
+        self.live_render.loading = False
+        self.live_render.refresh()
+
+    def results_page(self, results):
+        page = PodcastShowListPage("Results", self, shows=results)
+        # Start a fresh search next time this page is opened
+        self.live_render = SearchRendering("", 0)
+        return page
+
+class WeatherRendering(Rendering):
+    """Feeds the weather screen fresh data once a second while it is shown.
+    page.page picks Now / Tides / Surf."""
+    def __init__(self, page=None):
+        super().__init__(WEATHER_RENDER)
+        self.page = page
+        self.callback = None
+        self.after_id = None
+        self.app = None
+
+    def subscribe(self, app, callback):
+        if callback == self.callback:
+            self.refresh()        # e.g. next/previous page: redraw right away
+            return
+        new_callback = self.callback is None
+        self.callback = callback
+        self.app = app
+        if new_callback:
+            self.refresh()
+
+    def refresh(self):
+        if not self.callback:
+            return
+        if self.after_id:
+            self.app.after_cancel(self.after_id)
+        data = dict(weather.current())
+        n = self.page.page if self.page else 0
+        data["page"] = n
+        data["marine_version"] = marine.version
+        if n == 2:
+            data["tides"] = marine.tides()
+        elif n == 3:
+            data["surf"] = marine.surf()
+        self.callback(data)
+        self.after_id = self.app.after(1000, lambda: self.refresh())
+
+    def unsubscribe(self):
+        if self.after_id and self.app:
+            self.app.after_cancel(self.after_id)
+        self.after_id = None
+        self.callback = None
+        self.app = None
+
+
+class WeatherPage(MenuPage):
+    """Now / Weekly / Tides / Surf. Next and previous buttons switch pages."""
+    PAGES = 4
+
+    def __init__(self, previous_page):
+        super().__init__("Weather", previous_page, has_sub_page=True)
+        self.page = 0
+        self.live_render = WeatherRendering(self)
+
+    def nav_next(self):
+        self.page = (self.page + 1) % self.PAGES
+        if self.page == 1:
+            marine.tides()       # start loading the pages after this one early
+        elif self.page == 2:
+            marine.surf()
+
+    def nav_prev(self):
+        self.page = (self.page - 1) % self.PAGES
+
+    def nav_back(self):
+        self.page = 0            # open on "Now" next time
+        return self.previous_page
+
+    def nav_up(self):
+        pass
+
+    def nav_down(self):
+        pass
+
+    def nav_select(self):
+        return self
+
+    def render(self):
+        return self.live_render
+
+
+class PierCamRendering(Rendering):
+    def __init__(self):
+        super().__init__(PIERCAM_RENDER)
+
+    def subscribe(self, app, callback):
+        pass
+
+
+PIER_CAM_RENDERING = PierCamRendering()
+PIER_CAM_STATUS = ""          # shown on the blue screen when the cam had to close
+PIER_CAM_MIN_FREE_MB = 60     # close the cam below this much available memory
+
+
+def _mem_available_mb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    return 9999
+PIER_CAM_URL = "https://portal.hdontap.com/s/embed?stream=scripps_pier-underwater-CUST&ratio=16:9&fluid=true"
+
+
+class PierCamPage(MenuPage):
+    """Scripps Pier underwater cam, shown full-screen in the surf browser.
+    The menu button closes it."""
+    keeps_screen_on = True
+
+    def __init__(self, previous_page):
+        super().__init__("Pier Cam", previous_page, has_sub_page=True)
+        self.proc = None
+
+    def start(self):
+        """Open the cam once per visit (select retries if it closed)."""
+        import os
+        if self.proc is not None:
+            return
+        env = dict(os.environ, DISPLAY=":0")
+        # Decode in software: with only 64 MB of GPU memory the hardware decoder
+        # (bcm2835-codec) times out and has crashed the kernel on close, hanging reboots.
+        env["GST_PLUGIN_FEATURE_RANK"] = ",".join(
+            d + ":NONE" for d in ("v4l2h264dec", "v4l2h265dec", "v4l2mpeg4dec", "v4l2mpeg2dec",
+                                  "v4l2vp8dec", "v4l2vp9dec", "v4l2jpegdec"))
+        # own process group, so closing it also ends WebKit's helper processes
+        global PIER_CAM_STATUS
+        PIER_CAM_STATUS = ""
+        self.proc = subprocess.Popen(["surf", "-F", "-K", "-S", "-b", "file:///home/pi/.surf/piercam.html"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+                                     start_new_session=True)
+        threading.Thread(target=self._guard, args=(self.proc,), daemon=True).start()
+
+    def _guard(self, proc):
+        """While the cam runs: make its processes the first the kernel would kill,
+        and close it ourselves if memory gets low, so the iPod never freezes."""
+        import time
+        global PIER_CAM_STATUS
+        while proc.poll() is None and self.proc is proc:
+            for name in ("surf", "WebKitWebProces", "WebKitNetworkPr"):
+                pids = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
+                for pid in pids:
+                    try:
+                        with open("/proc/%s/oom_score_adj" % pid, "w") as f:
+                            f.write("1000")
+                    except OSError:
+                        pass
+            free = _mem_available_mb()
+            if free < PIER_CAM_MIN_FREE_MB:
+                print("Pier Cam: only %d MB free, closing it" % free)
+                PIER_CAM_STATUS = "Not enough memory for Pier Cam"
+                self.stop()
+                return
+            time.sleep(1)
+
+    def stop(self):
+        import os, signal
+        if self.proc is not None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(self.proc.pid, sig)
+                except ProcessLookupError:
+                    break
+                try:
+                    self.proc.wait(2)
+                    break
+                except Exception:
+                    pass
+        # WebKit helpers can outlive surf; clear any strays
+        subprocess.run(["pkill", "-x", "WebKitWebProces"], stderr=subprocess.DEVNULL)
+        subprocess.run(["pkill", "-x", "WebKitNetworkPr"], stderr=subprocess.DEVNULL)
+        self.proc = None
+
+    def total_size(self):
+        return 0
+
+    def nav_select(self):
+        global PIER_CAM_STATUS
+        if self.proc is not None and self.proc.poll() is not None:
+            self.stop()   # closed or crashed: select reopens it
+        PIER_CAM_STATUS = ""
+        return self
+
+    def nav_back(self):
+        global PIER_CAM_STATUS
+        PIER_CAM_STATUS = ""
+        self.stop()
+        return self.previous_page
+
+    def render(self):
+        if not PIER_CAM_STATUS:      # after a memory close, only select reopens it
+            self.start()
+        return PIER_CAM_RENDERING
+
+
+# ---------------------------------------------------------------------------
+# Settings (Homepage ticks, Wi-Fi, Bluetooth, Theme); saved by settings.py
+# ---------------------------------------------------------------------------
+class ChoicePage(MenuPage):
+    """A list of options; select acts on the highlighted one and stays here."""
+    def options(self):
+        return []          # [(label, checked)]
+
+    def choose(self, index):
+        pass
+
+    def total_size(self):
+        return len(self.options())
+
+    def page_at(self, index):
+        label, checked = self.options()[index]
+        return PlaceHolderPage(("\u2611 " if checked else "\u2610 ") + label, self, has_sub_page=False)
+
+    def nav_select(self):
+        if self.total_size():
+            self.choose(self.index)
+        return self
+
+
+class HomepageSettingsPage(ChoicePage):
+    def __init__(self, previous_page, root):
+        super().__init__("Homepage", previous_page, has_sub_page=True)
+        self.root = root
+
+    def options(self):
+        return [(label, not settings.is_hidden(label)) for label, _ in self.root.home_items]
+
+    def choose(self, index):
+        settings.toggle_hidden(self.root.home_items[index][0])
+
+
+class ThemeSettingsPage(ChoicePage):
+    def __init__(self, previous_page):
+        super().__init__("Theme", previous_page, has_sub_page=True)
+
+    def options(self):
+        current = settings.theme()
+        return [(label, key == current) for key, label in settings.THEMES]
+
+    def choose(self, index):
+        settings.set("theme", settings.THEMES[index][0])
+
+
+class SystemRendering(Rendering):
+    """Pushes fresh system stats to the screen every 2 s while it is shown."""
+    def __init__(self):
+        super().__init__(SYSTEM_RENDER)
+        self.callback = None
+        self.after_id = None
+        self.app = None
+
+    def subscribe(self, app, callback):
+        if callback == self.callback:
+            return
+        first = self.callback is None
+        self.callback, self.app = callback, app
+        if first:
+            self.refresh()
+
+    def refresh(self):
+        if not self.callback:
+            return
+        try:
+            rows = system_info.stats()
+        except Exception as e:
+            rows = [{"label": "Error", "value": str(e)[:30], "fraction": None, "warn": True}]
+        self.callback(rows)
+        self.after_id = self.app.after(2000, self.refresh)
+
+    def unsubscribe(self):
+        if self.after_id and self.app:
+            self.app.after_cancel(self.after_id)
+        self.callback = self.after_id = self.app = None
+
+
+class SystemPage(MenuPage):
+    def __init__(self, previous_page):
+        super().__init__("System", previous_page, has_sub_page=True)
+        self.live_render = SystemRendering()
+
+    def nav_up(self):
+        pass
+
+    def nav_down(self):
+        pass
+
+    def nav_select(self):
+        return self
+
+    def render(self):
+        return self.live_render
+
+
+# ---------------------------------------------------------------------------
+# Games
+# ---------------------------------------------------------------------------
+class GameRendering(Rendering):
+    """Runs the game loop (~30 fps) while the game screen is shown."""
+    def __init__(self, page):
+        super().__init__(GAME_RENDER)
+        self.page = page
+        self.app = self.frame = self.after_id = None
+
+    def subscribe(self, app, frame):
+        if self.frame is frame and self.after_id:
+            return
+        self.app, self.frame = app, frame
+        frame.prepare()
+        self.tick()
+
+    def tick(self):
+        game = self.page.game
+        game.update()
+        if game.best != self.page.saved_best:       # new high score: save it right away
+            settings.set(self.page.best_key, game.best)
+            self.page.saved_best = game.best
+        self.frame.draw(game)
+        self.after_id = self.app.after(33, self.tick)
+
+    def unsubscribe(self):
+        if self.after_id and self.app:
+            self.app.after_cancel(self.after_id)
+        self.app = self.frame = self.after_id = None
+
+
+class GamePage(MenuPage):
+    """Any game module's Game: wheel aims/moves, select acts, play/pause pauses,
+    menu leaves (the game pauses). The best score is kept in settings[best_key]."""
+    keeps_screen_on = True
+
+    def __init__(self, title, game_class, best_key, previous_page):
+        super().__init__(title, previous_page, has_sub_page=True)
+        self.best_key = best_key
+        self.saved_best = settings.get(best_key) or 0
+        self.game = game_class(best=self.saved_best)
+        self.live_render = GameRendering(self)
+
+    def nav_up(self):
+        self.game.aim(+1)      # clockwise: aim right
+
+    def nav_down(self):
+        self.game.aim(-1)
+
+    def nav_select(self):
+        self.game.press_select()
+        return self
+
+    def nav_play(self):
+        self.game.press_play()
+
+    def nav_back(self):
+        if hasattr(self.game, "on_leave"):
+            self.game.on_leave()     # the game decides (solitaire puts held cards back)
+        elif self.game.state == "playing":
+            self.game.press_play()   # pause while away
+        return self.previous_page
+
+    def render(self):
+        return self.live_render
+
+
+class GamesPage(MenuPage):
+    def __init__(self, previous_page):
+        super().__init__("Games", previous_page, has_sub_page=True)
+        self.pages = [
+            GamePage("Sky Guard", skyguard.Game, "skyguard_best", self),
+            GamePage("Subhunt", subhunt.Game, "subhunt_best", self),
+            GamePage("Rebound", rebound.Game, "rebound_best", self),
+            GamePage("Solitaire", solitaire.Game, "solitaire_best", self),
+        ]
+
+    def total_size(self):
+        return len(self.pages)
+
+    def page_at(self, index):
+        return self.pages[index]
+
+
+# ---------------------------------------------------------------------------
+# News
+# ---------------------------------------------------------------------------
+def _header_info():
+    np = spotify_manager.DATASTORE.now_playing
+    playing = None if not np else bool(np.get("is_playing"))
+    return (playing, wifi.is_connected(), bt_audio.bluetooth_connected())
+
+
+class NewsRendering(Rendering):
+    """Draws a news page as one image; redraws when stories or thumbnails arrive."""
+    def __init__(self, page):
+        super().__init__(NEWS_RENDER)
+        self.page = page
+        self.app = self.frame = self.after_id = None
+        self.key = None
+
+    def subscribe(self, app, frame):
+        self.app, self.frame = app, frame
+        self.draw()
+        if not self.after_id:
+            self.poll()
+
+    def poll(self):
+        self.draw()
+        self.after_id = self.app.after(700, self.poll)
+
+    def draw(self):
+        size = self.frame.size()
+        theme = settings.theme()
+        info = _header_info()
+        key = (news.version, self.page.state_key(), theme, size, info)
+        if key != self.key:
+            self.key = key
+            self.frame.show(self.page.compose(theme, size, info))
+
+    def unsubscribe(self):
+        if self.after_id and self.app:
+            self.app.after_cancel(self.after_id)
+        self.app = self.frame = self.after_id = None
+        self.key = None
+
+
+class NewsPage(MenuPage):
+    """Top stories, 3 per screen with thumbnails. Select opens a story."""
+    def __init__(self, previous_page):
+        super().__init__("News", previous_page, has_sub_page=True)
+        self.index = self.start = 0
+        self.live_render = NewsRendering(self)
+
+    def render(self):
+        news.refresh()            # only fetches if the stories are older than 10 min
+        return self.live_render
+
+    def _clamp(self, count):
+        self.index = max(0, min(self.index, count - 1))
+        if self.index < self.start:
+            self.start = self.index
+        elif self.index >= self.start + news.ROWS:
+            self.start = self.index - news.ROWS + 1
+
+    def nav_up(self):             # clockwise: next story
+        self.index += 1
+        self._clamp(len(news.stories()))
+
+    def nav_down(self):
+        self.index -= 1
+        self._clamp(len(news.stories()))
+
+    def nav_select(self):
+        items = news.stories()
+        if not items:
+            news.refresh(force=True)
+            return self
+        self._clamp(len(items))
+        return NewsStoryPage(self, items[self.index])
+
+    def nav_play(self):
+        news.refresh(force=True)  # play/pause on the list: fetch fresh stories now
+
+    def state_key(self):
+        return (self.index, self.start)
+
+    def compose(self, theme, size, info):
+        items = news.stories()
+        self._clamp(max(1, len(items)))
+        return news.render_list(theme, size, items, self.index, self.start, info)
+
+
+class NewsStoryPage(MenuPage):
+    """One story: big picture, headline, summary. The wheel scrolls."""
+    STEP = 81            # about 3 lines per wheel click
+
+    def __init__(self, previous_page, story):
+        super().__init__("News", previous_page, has_sub_page=False)
+        self.story = story
+        self.offset = 0
+        self.layer = self.layer_key = None
+        self.live_render = NewsRendering(self)
+        news.fetch_large(story)
+
+    def render(self):
+        return self.live_render
+
+    def nav_up(self):
+        self.offset += self.STEP
+
+    def nav_down(self):
+        self.offset = max(0, self.offset - self.STEP)
+
+    def nav_select(self):
+        return self
+
+    def state_key(self):
+        return self.offset
+
+    def compose(self, theme, size, info):
+        key = (theme, size, news.version)
+        if key != self.layer_key:
+            self.layer = news.story_layout(theme, size, self.story)
+            self.layer_key = key
+        x0, y0, x1, y1 = themes.content_box(theme, size)
+        self.offset = max(0, min(self.offset, self.layer.height - int(y1 - y0)))
+        return news.render_story(theme, size, self.layer, self.offset, info)
+
+
+# ---------------------------------------------------------------------------
+# YouTube
+# ---------------------------------------------------------------------------
+class YouTubePage(NewsPage):
+    """Latest videos from features.YOUTUBE_CHANNELS, 3 per screen. Select plays."""
+    def __init__(self, previous_page):
+        MenuPage.__init__(self, "YouTube", previous_page, has_sub_page=True)
+        self.index = self.start = 0
+        self.live_render = NewsRendering(self)
+
+    def render(self):
+        youtube.refresh()
+        return self.live_render
+
+    def nav_up(self):
+        self.index += 1
+        self._clamp(len(youtube.videos()))
+
+    def nav_down(self):
+        self.index -= 1
+        self._clamp(len(youtube.videos()))
+
+    def nav_select(self):
+        items = youtube.videos()
+        if not items:
+            youtube.refresh(force=True)
+            return self
+        self._clamp(len(items))
+        return YouTubeVideoPage(self, items[self.index])
+
+    def nav_play(self):
+        youtube.refresh(force=True)
+
+    def state_key(self):
+        return (self.index, self.start, youtube.version)
+
+    def compose(self, theme, size, info):
+        items = youtube.videos()
+        self._clamp(max(1, len(items)))
+        return news.render_list(theme, size, items, self.index, self.start, info, title="YouTube",
+                                meta=lambda v: "%s  \u2022  %s" % (v.get("channel", ""), news.ago(v.get("published"))),
+                                note=youtube.status or ("" if items else "Loading videos..."))
+
+
+class YouTubeVideoPage(MenuPage):
+    """Plays one video full-screen. Play/pause pauses, wheel = volume,
+    next/previous skip 10 s, menu closes the video, select replays after it ends."""
+    keeps_screen_on = True
+
+    def __init__(self, previous_page, video):
+        super().__init__("YouTube", previous_page, has_sub_page=True)
+        self.video = video
+        self.started = False
+        self.live_render = NewsRendering(self)
+
+    def render(self):
+        if not self.started:
+            self.started = True
+            youtube.play(self.video)
+        return self.live_render
+
+    def nav_up(self):
+        bt_audio.change_volume(+1)
+
+    def nav_down(self):
+        bt_audio.change_volume(-1)
+
+    def nav_play(self):
+        if youtube.is_open():
+            youtube.toggle_pause()
+
+    def nav_next(self):
+        if youtube.is_open():
+            youtube.seek(+10)
+
+    def nav_prev(self):
+        if youtube.is_open():
+            youtube.seek(-10)
+
+    def nav_select(self):
+        if not youtube.is_open():
+            youtube.play(self.video)       # play again after it finished or was closed
+        return self
+
+    def nav_back(self):
+        youtube.stop()
+        return self.previous_page
+
+    def state_key(self):
+        return (youtube.is_open(), youtube.error, bt_audio.volume_message())
+
+    def compose(self, theme, size, info):
+        """What shows on the iPod screen when the video isn't covering it."""
+        from PIL import ImageDraw
+        st = themes.STYLE[theme]
+        img = themes.render_frame(theme, size, "YouTube", *info)
+        x0, y0, x1, y1 = [int(v) for v in themes.content_box(theme, size)]
+        w = x1 - x0
+        th = int((y1 - y0) * 0.55)
+        tw = min(w - 32, int(th * 16 / 9))
+        thumb = news._image(self.video.get("thumb"), tw, th)
+        tx = x0 + (w - tw) // 2
+        if thumb:
+            img.paste(thumb, (tx, y0 + 12))
+        d = ImageDraw.Draw(img)
+        f = themes.font("bold", 21)
+        y = y0 + th + 24
+        for line in themes.wrap(f, self.video.get("title", ""), w - 32, 2):
+            d.text((x0 + 16, y), line, font=f, fill=st["text"])
+            y += f.size + 5
+        if youtube.error:
+            msg = youtube.error + " - select to try again"
+        elif youtube.is_open():
+            msg = bt_audio.volume_message() or "Loading video..."
+        else:
+            msg = "Select to play again  \u2022  Menu to go back"
+        f2 = themes.font("regular", 16)
+        d.text((x0 + 16, y + 6), msg, font=f2, fill=st["muted"])
+        return img
+
+
+class VinylPage(MenuPage):
+    """Paul's live vinyl stream (paulmercur.io), full-screen. Play/pause drops the
+    stylus on the record (stream plays) or lifts it; wheel = volume; menu closes it."""
+    keeps_screen_on = True
+
+    def __init__(self, previous_page):
+        super().__init__("Vinyl Stream", previous_page, has_sub_page=True)
+        self.started = False
+        self.live_render = NewsRendering(self)
+
+    def render(self):
+        if not self.started:
+            self.started = True
+            vinyl.open_page()
+        return self.live_render
+
+    def nav_up(self):
+        bt_audio.change_volume(+1)
+
+    def nav_down(self):
+        bt_audio.change_volume(-1)
+
+    def nav_play(self):
+        vinyl.toggle_arm()
+
+    def nav_select(self):
+        if not vinyl.is_open():
+            vinyl.open_page()
+        return self
+
+    def nav_back(self):
+        vinyl.close()
+        self.started = False
+        return self.previous_page
+
+    def state_key(self):
+        return (vinyl.is_open(), vinyl.error, bt_audio.volume_message())
+
+    def compose(self, theme, size, info):
+        """Shown on the iPod screen while the page loads or after it closed."""
+        from PIL import ImageDraw
+        st = themes.STYLE[theme]
+        img = themes.render_frame(theme, size, "Vinyl Stream", *info)
+        x0, y0, x1, y1 = [int(v) for v in themes.content_box(theme, size)]
+        d = ImageDraw.Draw(img)
+        cx, cy, r = (x0 + x1) // 2, y0 + int((y1 - y0) * 0.38), int((y1 - y0) * 0.27)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill="#111111")
+        for k in (0.85, 0.7, 0.55):
+            rr = int(r * k)
+            d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline="#2a2a2a", width=2)
+        d.ellipse((cx - r // 3, cy - r // 3, cx + r // 3, cy + r // 3), fill="#C8962E")
+        d.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill="#111111")
+        if vinyl.error:
+            msg = vinyl.error + " - select to try again"
+        elif vinyl.is_open():
+            msg = bt_audio.volume_message() or "Opening the turntable..."
+        else:
+            msg = "Select to open  \u2022  Menu to go back"
+        f = themes.font("bold", 20)
+        w = d.textlength(msg, font=f)
+        d.text(((x0 + x1 - w) // 2, cy + r + 24), msg, font=f, fill=st["text"])
+        f2 = themes.font("regular", 15)
+        hint = "Play/pause moves the stylus"
+        d.text(((x0 + x1 - d.textlength(hint, font=f2)) // 2, cy + r + 54), hint, font=f2, fill=st["muted"])
+        return img
+
+
+class SettingsPage(MenuPage):
+    def __init__(self, previous_page, root):
+        super().__init__("Settings", previous_page, has_sub_page=True)
+        self.pages = [HomepageSettingsPage(self, root), WifiPage(self), BluetoothPage(self), ThemeSettingsPage(self), SystemPage(self)]
+
+    def total_size(self):
+        return len(self.pages)
+
+    def page_at(self, index):
+        return self.pages[index]
 
 class RootPage(MenuPage):
     def __init__(self, previous_page):
-        super().__init__("Paul's Spotify", previous_page, has_sub_page=True)
-        self.pages = [
-            ArtistsPage(self),
-            AlbumsPage(self),
-            NewReleasesPage(self),
-            PlaylistsPage(self),
-            ShowsPage(self),
-            WifiPage(self),
-            SearchPage(self),
-            NowPlayingPage(self, "Now Playing", NowPlayingCommand()),
+        if features.SPOTIFY_ENABLED:
+            title = "Paul's Spotify"
+            library = [("Artists", ArtistsPage(self)), ("Albums", AlbumsPage(self)),
+                       ("New Releases", NewReleasesPage(self)), ("Playlists", PlaylistsPage(self)),
+                       ("Search", SearchPage(self))]
+        else:
+            title = "Paul's iPod"
+            library = [("Artists", LocalArtistsPage(self)), ("Albums", LocalAlbumsPage(self)),
+                       ("Songs", LocalSongsPage(self))]
+        super().__init__(title, previous_page, has_sub_page=True)
+        # (label, page): the main menu items that Settings > Homepage can hide
+        self.home_items = library + [
+            ("Podcasts", PodcastsHomePage(self)),
+            ("News", NewsPage(self)),
+            ("YouTube", YouTubePage(self)),
+            ("Vinyl Stream", VinylPage(self)),
+            ("Weather", WeatherPage(self)),
+            ("Pier Cam", PierCamPage(self)),
+            ("Games", GamesPage(self)),
         ]
+        self.settings_page = SettingsPage(self, self)
+        self.now_playing_page = NowPlayingPage(self, "Now Playing", NowPlayingCommand())
         self.index = 0
         self.page_start = 0
-    
+
     def get_pages(self):
-        if (not spotify_manager.DATASTORE.now_playing):
-            return self.pages[0:-1]
-        return self.pages
-    
+        pages = [page for label, page in self.home_items if not settings.is_hidden(label)]
+        pages.append(self.settings_page)    # always shown, so nothing gets locked out
+        if spotify_manager.DATASTORE.now_playing:
+            pages.insert(0, self.now_playing_page)   # top of the list while something plays
+        return pages
+
+    def render(self):
+        # items can disappear (unticked, or nothing playing): keep the cursor in range
+        last = self.total_size() - 1
+        if self.index > last:
+            self.index = last
+        if self.page_start > self.index:
+            self.page_start = self.index
+        if self.page_start < self.index - MENU_PAGE_SIZE + 1:
+            self.page_start = self.index - MENU_PAGE_SIZE + 1
+        return super().render()
+
     def total_size(self):
         return len(self.get_pages())
 

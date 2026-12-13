@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Video</title>
+<!-- Served by youtube.py at http://127.0.0.1:8765/player?v=VIDEO_ID
+     Plays one video full-screen in YouTube's official embedded player.
+     Polls /cmd for play/pause/stop from the iPod and reports progress to /status. -->
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; width: 100vw; height: 100vh;
+               font-family: "DejaVu Sans", sans-serif; }
+  #wrap { position: absolute; left: 0; top: 50%; width: 100vw; transform: translateY(-50%); }
+  #wrap iframe { display: block; width: 100vw; height: 56.25vw; }
+  #cover { position: fixed; inset: 0; z-index: 10; background: linear-gradient(#2b2b2b, #0e0e0e);
+           display: flex; flex-direction: column; align-items: center; justify-content: center;
+           color: #fff; font-size: 26px; transition: opacity 0.5s; }
+  #cover .sp { width: 58px; height: 58px; border: 7px solid rgba(255,255,255,0.25);
+               border-top-color: #ff3b3b; border-radius: 50%; animation: spin 0.9s linear infinite;
+               margin-bottom: 26px; }
+  #cover .t { max-width: 88vw; text-align: center; font-size: 20px; color: #ccc; margin-top: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #badge { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 11;
+           background: rgba(0,0,0,0.6); color: #fff; font-size: 34px; padding: 14px 28px;
+           border-radius: 14px; display: none; }
+  #bar { position: fixed; left: 0; bottom: 0; height: 6px; background: #ff3b3b; width: 0; z-index: 11;
+         display: none; }
+</style></head>
+<body>
+<div id="wrap"><div id="player"></div></div>
+<div id="cover"><div class="sp"></div><div>Loading video...</div><div class="t" id="title"></div></div>
+<div id="badge"></div>
+<div id="bar"></div>
+<script>
+  var q = new URLSearchParams(location.search);
+  document.getElementById("title").textContent = q.get("title") || "";
+  var cover = document.getElementById("cover"), badge = document.getElementById("badge"),
+      bar = document.getElementById("bar");
+  var tag = document.createElement("script");
+  tag.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(tag);
+  var player, shown = false, badgeTimer = null;
+
+  function showBadge(text, ms) {
+    badge.textContent = text; badge.style.display = "block";
+    clearTimeout(badgeTimer);
+    if (ms) badgeTimer = setTimeout(function () { badge.style.display = "none"; }, ms);
+  }
+
+  function onYouTubeIframeAPIReady() {
+    player = new YT.Player("player", {
+      videoId: q.get("v"),
+      playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0, iv_load_policy: 3,
+                    disablekb: 1, fs: 0, origin: location.origin, mute: q.get("mute") === "1" ? 1 : 0 },
+      events: {
+        onReady: function (e) { e.target.playVideo(); },
+        onStateChange: function (e) {
+          if (e.data === 1 && !shown) { shown = true; cover.style.opacity = 0;
+                                        setTimeout(function () { cover.style.display = "none"; }, 600); }
+          if (e.data === 1) badge.style.display = "none";
+          if (e.data === 2) showBadge("❚❚  Paused");
+          if (e.data === 0) showBadge("Finished");
+          report();
+        },
+        onError: function (e) {
+          cover.style.display = "flex"; cover.style.opacity = 1;
+          cover.innerHTML = "<div>This video can't play here</div><div class='t'>(code " + e.data +
+                            ") Press menu to go back</div>";
+          report("error" + e.data);
+        }
+      }
+    });
+    setInterval(poll, 500);
+    setInterval(report, 1000);
+  }
+
+  function report(extra) {
+    var s = "", t = 0, d = 0;
+    if (player && player.getPlayerState) {
+      s = player.getPlayerState(); t = player.getCurrentTime() || 0; d = player.getDuration() || 0;
+      if (d > 0) { bar.style.display = (s === 2 ? "block" : "none"); bar.style.width = (100 * t / d) + "%"; }
+    }
+    fetch("/status?state=" + (extra || s) + "&t=" + t.toFixed(1) + "&d=" + d.toFixed(1)).catch(function () {});
+  }
+
+  function poll() {
+    fetch("/cmd").then(function (r) { return r.text(); }).then(function (c) {
+      if (!player || !player.getPlayerState || !c) return;
+      if (c === "toggle") {
+        // paused/ended/cued -> play; playing or still buffering -> pause
+        var st = player.getPlayerState();
+        if (st === 2 || st === 0 || st === 5 || st === -1) player.playVideo(); else player.pauseVideo();
+      } else if (c === "replay") {
+        player.seekTo(0, true); player.playVideo();
+      } else if (c.indexOf("seek:") === 0) {
+        var to = Math.max(0, player.getCurrentTime() + parseFloat(c.slice(5)));
+        player.seekTo(to, true);
+        var m = Math.floor(to / 60), s = Math.floor(to % 60);
+        showBadge(m + ":" + (s < 10 ? "0" : "") + s, 900);
+      }
+    }).catch(function () {});
+  }
+</script>
+</body></html>

@@ -1,9 +1,106 @@
-# Spotify iPod
-Software to run Spotify on a classic iPod!
+# Spotifipod
 
-Forked from the amazing work at: https://github.com/dupontgu/retro-ipod-spotify-client
+A Raspberry Pi inside a classic iPod: the real click wheel, a 640×480 screen, and an
+iPod-style interface for local music, podcasts, news, weather, video and games.
 
-## Added Features
-- Fun loading boot screen.
-- Ability to select and join a Wi-Fi network from the app.
-- Ability to view and pair with a Bluetooth device from the app.
+Forked from the amazing work at [dupontgu/retro-ipod-spotify-client](https://github.com/dupontgu/retro-ipod-spotify-client).
+The original Spotify client is still in the code but turned off (`SPOTIFY_ENABLED` in
+[`frontend/features.py`](frontend/features.py)).
+
+<p>
+  <img src="docs/screenshots/menu-ipod.png" width="320" alt="Home menu, iPod theme">
+  <img src="docs/screenshots/menu-glass.jpg" width="320" alt="Home menu, Glass theme">
+</p>
+
+## Features
+
+### Music and podcasts
+- **Local music library**: Artists, Albums and Songs, read from the music folder (`MUSIC_DIR`).
+- **Podcasts**: browse the top charts or search Apple's podcast directory, subscribe, and stream episodes, resuming where you left off. No account needed.
+- **One thing plays at a time**: starting a song, podcast, video or the vinyl stream stops whatever was playing. **Now Playing** sits at the top of the home menu while something plays.
+- **Now Playing screen** with a classic Mac "Aqua" progress bar in the iPod theme.
+- **Bluetooth audio**: pair speakers or headphones from the app; the last device reconnects on boot, and all audio follows the connected device.
+
+### News
+Top stories from BBC News, three per screen with thumbnails. Select a story to read the full
+article, scrolled with the wheel. The feed is configurable (`NEWS_FEED`).
+
+### YouTube
+The latest videos from your channels (`YOUTUBE_CHANNELS`, as `@handles` or channel IDs),
+played full screen in YouTube's official embedded player. Play/pause pauses, next/previous
+skip 10 seconds, the wheel sets the volume and menu closes the video. Shorts are skipped. No
+account or API key needed.
+
+### Vinyl Stream
+<img src="docs/screenshots/vinyl-stream.jpg" width="320" align="right" alt="Vinyl Stream">
+
+Opens [Paul's Live Vinyl Stream](https://paulmercur.io/vinyl-streamer/) full screen.
+Play/pause swings the tonearm onto the record, which starts the stream, and lifts it off
+again. The wheel sets the volume.
+<br clear="right">
+
+### Weather, tides and surf
+Four pages, switched with next/previous: current conditions, the 7-day forecast, today's tide
+chart from the nearest NOAA station, and a 5-day surf forecast. Location comes from the
+network; the tide station and surf spot can be pinned in `features.py`.
+
+<p>
+  <img src="docs/screenshots/weather-now.png" width="320" alt="Weather now">
+  <img src="docs/screenshots/weather-weekly.png" width="320" alt="Weekly forecast">
+  <img src="docs/screenshots/weather-tides.png" width="320" alt="Tide chart">
+  <img src="docs/screenshots/weather-surf.png" width="320" alt="Surf forecast">
+</p>
+
+### Pier Cam
+A live underwater camera, full screen.
+
+### Games
+Four original games, with best scores saved:
+
+| | |
+|---|---|
+| **Sky Guard**: turn the turret with the wheel and stop the parachutists landing. | **Subhunt**: slide the destroyer along the surface and drop depth charges on the subs. |
+| <img src="docs/screenshots/skyguard.png" width="320" alt="Sky Guard"> | <img src="docs/screenshots/subhunt.png" width="320" alt="Subhunt"> |
+| **Rebound**: a brick-breaker; clear each wall with the paddle. | **Solitaire**: Klondike, draw one; select picks up and drops cards, play sends a card home. |
+| <img src="docs/screenshots/rebound.png" width="320" alt="Rebound"> | <img src="docs/screenshots/solitaire.png" width="320" alt="Solitaire"> |
+
+### Settings and system
+- **Themes**: iPod (classic white and blue), Glass, and the original Spotify look.
+- **Wi-Fi**: scan for and join networks from the app.
+- **Bluetooth**: scan, pair, connect and forget devices.
+- **Status bar** icons showing Bluetooth and Wi-Fi connections (the battery icon is decorative, as on the classic iPod).
+- All settings, scores and podcast positions are saved crash-safely, so they survive a restart, reboot or power loss.
+
+## Controls
+
+| Button | Menus | Playing / video | Games |
+|---|---|---|---|
+| Wheel | Move up and down | Volume | Aim or move |
+| Center | Select | | Fire, launch or pick up |
+| Menu | Back | Close | Back |
+| Play/pause | | Play or pause; drops or lifts the stylus in Vinyl Stream | Pause, or a game-specific action |
+| Next / previous | | Skip; switch weather pages | |
+
+## Hardware
+- Raspberry Pi Zero 2 W running Raspberry Pi OS (Bullseye)
+- 640×480 LCD, driven by the `fbcp` framebuffer mirror
+- The iPod's own click wheel, read by [`clickwheel/click.c`](clickwheel/click.c) through pigpio
+- Bluetooth speaker or headphones for audio
+
+## Setup
+[`setup/README.md`](setup/README.md) explains how to rebuild the whole iPod on a fresh SD
+card: `setup/capture_from_pi.sh` copies everything that matters off a running Pi into
+`setup/kit/`, and `setup/install.sh` puts it back on a new one. The kit holds Wi-Fi passwords
+and Bluetooth keys, so it is git-ignored. Keep it backed up somewhere private.
+
+## Configuration
+Edit [`frontend/features.py`](frontend/features.py):
+
+| Setting | What it does |
+|---|---|
+| `MUSIC_DIR` | Folder the music library is read from |
+| `NEWS_FEED`, `NEWS_SOURCE` | RSS feed and name for News |
+| `YOUTUBE_CHANNELS` | Channels whose latest videos show in YouTube |
+| `TIDE_STATION` | NOAA station ID, or `None` for the nearest |
+| `SURF_SPOT` | `(lat, lon, name)`, or `None` for your location |
+| `SPOTIFY_ENABLED` | Turns the original Spotify client back on |

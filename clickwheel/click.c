@@ -2,6 +2,7 @@
 // gcc -Wall -pthread -o click click.c -lpigpio -lrt
 
 #include <pigpio.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h> 
@@ -157,6 +158,14 @@ void onDataEdge(int gpio, int level, uint32_t tick) {
     dataBit = level;
 }
 
+static volatile sig_atomic_t running = 1;
+
+// Called by pigpio on SIGTERM/SIGINT/SIGHUP: leave the loop so gpioTerminate()
+// runs. Being force-killed instead leaves pigpio DMA running, which can hang reboot.
+static void onStopSignal(int signum) {
+    running = 0;
+}
+
 int main(void *args){
   
     // Creating socket file descriptor 
@@ -196,8 +205,15 @@ int main(void *args){
     gpioSetAlertFunc(CLOCK_PIN, onClockEdge);
     gpioSetAlertFunc(DATA_PIN, onDataEdge);
 
-    while(1) {
+    gpioSetSignalFunc(SIGTERM, onStopSignal);
+    gpioSetSignalFunc(SIGINT, onStopSignal);
+    gpioSetSignalFunc(SIGHUP, onStopSignal);
 
-    };
+    // Wheel input arrives through the alert callbacks; just sleep here
+    // instead of spinning a CPU core at 100%.
+    while (running) {
+        gpioSleep(PI_TIME_RELATIVE, 0, 100000);
+    }
     gpioTerminate();
+    return 0;
 }

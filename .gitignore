@@ -1,3 +1,11 @@
 .DS_Store
 secrets.py
 dump.db
+dump.rdb
+
+# iPod setup kit: binaries, Wi-Fi passwords, Bluetooth keys (see setup/README.md)
+setup/kit/
+setup/kit.new/
+
+# original project notes, kept locally only
+README 2.md
