@@ -1,5 +1,5 @@
 """Frames each screenshot in docs/screenshots in a drawn, grayscale third-generation-style
-iPod body (white front, screen bezel, four round buttons, touch wheel) and writes the
+iPod body (white front, screen bezel, click wheel with its labels) and writes the
 results to docs/screenshots/framed/. Run: python3 docs/tools/frame_screenshots.py"""
 import glob
 import os
@@ -12,11 +12,10 @@ K = 2                      # drawn at 2x, then scaled down for smooth edges
 FINAL_W = 520
 
 # layout at 1x, around a 640x480 screen
-BW, BH = 990, 1665         # body
-SX, SY = (BW - 640) // 2, 160
-BEZEL = 22
-BTN_Y, BTN_R = 860, 58     # four round buttons
-WHEEL_C, WHEEL_R, CENTER_R = (BW // 2, 1245), 315, 118
+BW, BH = 780, 1290         # body
+SX, SY = (BW - 640) // 2, 70
+BEZEL = 18
+WHEEL_C, WHEEL_R, CENTER_R = (BW // 2, 915), 292, 108
 
 
 def k(*v):
@@ -63,16 +62,16 @@ def body():
     # soft drop shadow
     sh = Image.new("L", img.size, 0)
     ImageDraw.Draw(sh).rounded_rectangle((ox + 6 * K, oy + 14 * K, ox + W + 6 * K, oy + H + 14 * K),
-                                         radius=70 * K, fill=90)
+                                         radius=62 * K, fill=90)
     sh = sh.filter(ImageFilter.GaussianBlur(18 * K))
     img.paste((0, 0, 0, 255), (0, 0), sh)
     # metal back edge peeking out, then the white plastic front
     edge = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(edge).rounded_rectangle((0, 0, W - 1, H - 1), radius=70 * K, fill=255)
+    ImageDraw.Draw(edge).rounded_rectangle((0, 0, W - 1, H - 1), radius=62 * K, fill=255)
     img.paste(vgradient(W, H, 196, 150), (ox, oy), edge)
     f = 7 * K
     front = Image.new("L", (W - 2 * f, H - 2 * f), 0)
-    ImageDraw.Draw(front).rounded_rectangle((0, 0, W - 2 * f - 1, H - 2 * f - 1), radius=64 * K, fill=255)
+    ImageDraw.Draw(front).rounded_rectangle((0, 0, W - 2 * f - 1, H - 2 * f - 1), radius=56 * K, fill=255)
     img.paste(vgradient(W - 2 * f, H - 2 * f, 250, 226), (ox + f, oy + f), front)
     d = ImageDraw.Draw(img)
     # screen bezel
@@ -80,23 +79,16 @@ def body():
     x1, y1 = ox + (SX + 640 + BEZEL) * K, oy + (SY + 480 + BEZEL) * K
     d.rounded_rectangle((x0 - 3 * K, y0 - 3 * K, x1 + 3 * K, y1 + 3 * K), radius=20 * K, fill=(205, 205, 205))
     d.rounded_rectangle((x0, y0, x1, y1), radius=17 * K, fill=(44, 44, 44))
-    # four round buttons: previous, menu, play/pause, next
-    labels = ["prev", "MENU", "play", "next"]
-    span = 640
-    for i, lab in enumerate(labels):
-        cx = ox + (SX + span * (i + 0.5) / 4) * K
-        cy = oy + BTN_Y * K
-        r = BTN_R * K
-        d.ellipse((cx - r - 3 * K, cy - r - 3 * K, cx + r + 3 * K, cy + r + 3 * K), fill=(186, 186, 186))
-        disc = radial(2 * r, 246, 214)
-        img.paste(disc, (int(cx - r), int(cy - r)), disc_mask(2 * r))
-        glyph(d, lab, cx, cy, (96, 96, 96))
     # touch wheel with center button
     cx, cy = ox + WHEEL_C[0] * K, oy + WHEEL_C[1] * K
     r = WHEEL_R * K
     d.ellipse((cx - r - 4 * K, cy - r - 4 * K, cx + r + 4 * K, cy + r + 4 * K), fill=(200, 200, 200))
     wheel = radial(2 * r, 236, 218)
     img.paste(wheel, (cx - r, cy - r), disc_mask(2 * r))
+    # labels printed on the wheel: menu at the top, skip left and right, play at the bottom
+    lr = WHEEL_R * 0.74 * K
+    for lab, (dx, dy) in (("MENU", (0, -1)), ("prev", (-1, 0)), ("next", (1, 0)), ("play", (0, 1))):
+        glyph(d, lab, cx + dx * lr, cy + dy * lr, (128, 128, 128))
     r = CENTER_R * K
     d.ellipse((cx - r - 4 * K, cy - r - 4 * K, cx + r + 4 * K, cy + r + 4 * K), fill=(196, 196, 196))
     center = radial(2 * r, 250, 232)
@@ -105,11 +97,11 @@ def body():
 
 
 def glyph(d, lab, cx, cy, col):
-    s = 13 * K
+    s = 15 * K
     if lab == "MENU":
-        fnt = font(19)
+        fnt = font(30)
         w = d.textlength(lab, font=fnt)
-        d.text((cx - w / 2, cy - 12 * K), lab, font=fnt, fill=col)
+        d.text((cx - w / 2, cy - 18 * K), lab, font=fnt, fill=col)
     elif lab == "play":
         d.polygon([(cx - 16 * K, cy - s), (cx - 16 * K, cy + s), (cx + 2 * K, cy)], fill=col)
         d.rectangle((cx + 6 * K, cy - s, cx + 10 * K, cy + s), fill=col)
