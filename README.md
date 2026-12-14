@@ -15,14 +15,16 @@ The original Spotify client is still in the code but turned off (`SPOTIFY_ENABLE
 ## Features
 
 ### Music and podcasts
-<img src="docs/screenshots/framed/now-playing.png" width="230" align="right" alt="Now Playing">
-
 - **Local music library**: Artists, Albums and Songs, read from the music folder (`MUSIC_DIR`).
 - **Podcasts**: browse the top charts or search Apple's podcast directory, subscribe, and stream episodes, resuming where you left off. No account needed.
 - **One thing plays at a time**: starting a song, podcast, video or the vinyl stream stops whatever was playing. **Now Playing** sits at the top of the home menu while something plays.
 - **Now Playing screen** with cover art (podcast artwork too) and a classic Mac "Aqua" progress bar in the iPod theme. Turning the wheel slides a volume bar over the progress bar. Selecting the song or episode that's already playing just opens Now Playing.
 - **Bluetooth audio**: pair speakers or headphones from the app; the last device reconnects on boot, and all audio follows the connected device. The wheel sets the speaker's own volume, so it gets as loud as it does from a phone.
-<br clear="right">
+
+<p>
+  <img src="docs/screenshots/framed/now-playing.png" width="230" alt="Now Playing: a song">
+  <img src="docs/screenshots/framed/now-playing-podcast.png" width="230" alt="Now Playing: a podcast episode">
+</p>
 
 ### News
 <img src="docs/screenshots/framed/news.png" width="230" align="right" alt="News">
