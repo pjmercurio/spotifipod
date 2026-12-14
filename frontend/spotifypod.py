@@ -2,7 +2,8 @@
 # This is me learning Python as I go.
 # This is not how I write code for my day job.
 
-import tkinter as tk 
+import tkinter as tk
+import tkinter.font as tkfont
 import socket
 import threading
 import queue
@@ -14,7 +15,9 @@ from datetime import timedelta
 from select import select
 # from tkinter import ttk, simpledialog
 from view_model import *
+import backlight
 import bt_audio
+import cover_art
 import spotify_manager
 from PIL import ImageTk, Image, ImageDraw
 from sys import platform
@@ -24,6 +27,12 @@ import view_model
 import settings
 import themes
   
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+def asset(name):
+    """Path of an image in frontend/assets (absolute paths pass through)."""
+    return os.path.join(ASSETS, name)
+
 LARGEFONT =("ChicagoFLF", 90)
 MED_FONT =("ChicagoFLF", 70)
 SCALE = 1
@@ -44,7 +53,6 @@ PREV_KEY_CODE = 2818092 if platform == "darwin" else 0
 NEXT_KEY_CODE = 3080238 if platform == "darwin" else 0
 PLAY_KEY_CODE = 3211296 if platform == "darwin" else 0
 
-SCREEN_TIMEOUT_SECONDS = 60
 
 wheel_position = -1
 last_button = -1
@@ -62,15 +70,18 @@ screen_on = True
 
 # view_model.MENU_PAGE_SIZE = calculate_menu_size()
 
+swallow_until_release = False   # the press that woke the screen does nothing else
+
 def screen_sleep():
     global screen_on
     screen_on = False
-    os.system('xset -display :0 dpms force off')
+    backlight.off()
 
 def screen_wake():
     global screen_on
     screen_on = True
-    os.system('xset -display :0 dpms force on')
+    backlight.on()
+    render(app, page.render())    # redraws were paused while dark: catch up now
 
 def flattenAlpha(img):
     global SCALE
@@ -173,23 +184,56 @@ class tkinterApp(tk.Tk):
         splash_frame.update_image(image_path)
 
 class Marquee(tk.Canvas):
-    def __init__(self, parent, text, margin=2, borderwidth=0, relief='flat', fps=24):
+    """One line of text that scrolls sideways when it's too long to fit.
+
+    align: "center" or "left" (where the text sits when it fits, and where a
+    scroll starts). Only scrolls while active, so lines on a hidden pane cost
+    no CPU."""
+    def __init__(self, parent, text, margin=2, borderwidth=0, relief='flat', fps=24,
+                 font=None, align="center", pad=20):
         tk.Canvas.__init__(self, parent, highlightthickness=0, borderwidth=borderwidth, relief=relief, background=SPOT_BLACK)
+        # the default is looked up now, not when the class is defined: the app scales
+        # LARGEFONT to the screen at startup, after this module has loaded
+        font = font or LARGEFONT
         self.fps = fps
         self.margin = margin
         self.borderwidth = borderwidth
+        self.align = align
+        self.pad = pad              # left inset of the text when scrolling or left-aligned
+        self.active = True
         # start by drawing the text off screen, then asking the canvas
         # how much space we need. Use that to compute the initial size
-        # of the canvas. 
+        # of the canvas.
         self.saved_text = text
-        self.text = self.create_text(0, -1000, text=text, font=LARGEFONT, fill=SPOT_GREEN, anchor="w", tags=("text",))
-        (x0, y0, x1, y1) = self.bbox("text")
-        self.width = (x1 - x0) + (2*margin) + (2*borderwidth)
-        self.height = (y1 - y0) + (2*margin) + (2*borderwidth)
-        self.configure(width=self.width, height=self.height)
+        self.text = self.create_text(0, -1000, text=text, font=font, fill=SPOT_GREEN, anchor="w", tags=("text",))
+        self._measure()
         self.reset = True
         self.pause_ctr = 100
         self.after_id = None
+        self.last_win_width = 0
+        self.bind("<Configure>", lambda e: self._restart() if e.width != self.last_win_width else None)
+        self.redraw()
+
+    def _measure(self):
+        (x0, y0, x1, y1) = self.bbox("text")
+        self.width = (x1 - x0) + (2*self.margin) + (2*self.borderwidth)
+        self.height = (y1 - y0) + (2*self.margin) + (2*self.borderwidth)
+        # ask only for our height: width comes from the layout we sit in
+        self.configure(width=1, height=self.height)
+
+    def _fits(self, win_width):
+        return self.width <= win_width - (self.pad if self.align == "left" else 0)
+
+    def _home_x(self, win_width):
+        if not self._fits(win_width):
+            return self.pad                      # too long: rests at the scroll start
+        if self.align == "center":
+            return (win_width / 2) - (self.width / 2)
+        return self.pad
+
+    def _restart(self):
+        self.pause_ctr = 100
+        self.reset = True
         self.redraw()
 
     def set_text(self, text):
@@ -197,35 +241,36 @@ class Marquee(tk.Canvas):
             return
         self.saved_text = text
         self.itemconfig(self.text, text=text)
-        (x0, y0, x1, y1) = self.bbox("text")
-        self.width = (x1 - x0) + (2*self.margin) + (2*self.borderwidth)
-        self.height = (y1 - y0) + (2*self.margin) + (2*self.borderwidth)
-        self.configure(width=self.width, height=self.height)
-        if (self.width > self.winfo_width()):
-            self.coords("text", 100, self.winfo_height()/2)
-        else:
-            self.coords("text", (self.winfo_width() / 2) - (self.width / 2), self.winfo_height()/2)
-        self.pause_ctr = 100
-        self.reset = True
-        self.redraw()
+        self._measure()
+        self._restart()
+
+    def set_align(self, align):
+        if align != self.align:
+            self.align = align
+            self._restart()
+
+    def set_active(self, active):
+        if active != self.active:
+            self.active = active
+            self._restart()
 
     def redraw(self):
         if self.after_id:
             self.after_cancel(self.after_id)
+            self.after_id = None
         (x0, y0, x1, y1) = self.bbox("text")
         win_width = self.winfo_width()
+        self.last_win_width = win_width
+        y = int(self.winfo_height()/2)
         if win_width < 2:
-            pass
-        elif self.width < win_width:
-            self.coords("text", (win_width / 2) - (self.width / 2), self.winfo_height()/2)
-            return 
-        elif x1 < 0 or y0 < 0 or self.reset:
+            pass                                  # not laid out yet: try again shortly
+        elif self._fits(win_width) or not self.active:
+            self.coords("text", self._home_x(win_width), y)   # fits (or hidden): stand still
+            return
+        elif x1 < 0 or self.reset:
             self.reset = False
-            self.animating = True
-            x0 = 20
-            y0 = int(self.winfo_height()/2)
             self.pause_ctr = 100
-            self.coords("text", x0, y0)
+            self.coords("text", self.pad, y)
         elif self.pause_ctr > 0:
             self.pause_ctr = self.pause_ctr - 1
         else:
@@ -240,7 +285,7 @@ class SplashFrame(tk.Frame):
         self.configure(bg=SPOT_BLACK)
 
         # Image
-        original_image = Image.open("splash_screen_1.png")
+        original_image = Image.open(asset("splash_screen_1.png"))
         
         # Force resize to 320x240
         if platform == 'darwin':
@@ -252,41 +297,50 @@ class SplashFrame(tk.Frame):
         self.image_label.pack(fill=tk.BOTH, expand=True)
 
     def update_image(self, image_path="splash_screen_1.png"):
-        original_image = Image.open(image_path)
+        original_image = Image.open(asset(image_path))
         if platform == 'darwin':
             original_image = original_image.resize((320, 240), Image.LANCZOS)
         self.photo_image = ImageTk.PhotoImage(original_image)
         self.image_label.config(image=self.photo_image)
 
    
-class SearchFrame(tk.Frame): 
-    def __init__(self, parent, controller):  
-        tk.Frame.__init__(self, parent) 
-        self.configure(bg=SPOT_BLACK)
-        self.header_label = tk.Label(self, text ="Search", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN) 
-        self.header_label.grid(sticky='we', padx=(0, 10))
-        self.grid_columnconfigure(0, weight=1)
-        divider = tk.Canvas(self)
-        divider.configure(bg=SPOT_GREEN, height=DIVIDER_HEIGHT, bd=0, highlightthickness=0, relief='ridge')
-        divider.grid(row = 1, column = 0, sticky ="we", pady=(10, int(160 * SCALE)), padx=(10, 30))
-        contentFrame = tk.Canvas(self, bg=SPOT_BLACK, highlightthickness=0, relief='ridge')
-        contentFrame.grid(row = 2, column = 0, sticky ="nswe")
-        self.query_label = tk.Label(contentFrame, text ="", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN) 
-        self.letter_label= tk.Label(contentFrame, text ="a", font = LARGEFONT, background=SPOT_GREEN, foreground=SPOT_BLACK) 
-        self.query_label.grid(row = 0, column = 0, sticky = "nsw", padx=(120,0))
-        self.letter_label.grid(row = 0, column = 1, sticky = "nsw")
-        contentFrame.grid_columnconfigure(1, weight=1)
-        search_line = tk.Canvas(self)
-        search_line.configure(bg=SPOT_GREEN, height=5, bd=0, highlightthickness=0, relief='ridge')
-        search_line.grid(row = 3, column = 0, sticky ="we", pady=10, padx=120)
-        self.loading_label = tk.Label(self, text ="", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_WHITE) 
-        self.loading_label.grid(row = 4, column = 0, sticky ="we", pady=(int(100 * SCALE), 0))
+class SearchFrame(tk.Frame):
+    """The typing screen (Search, Podcast search, Wi-Fi password), drawn by
+    text_entry.py like the Google page."""
+    def __init__(self, parent, controller):
+        tk.Frame.__init__(self, parent, bg="#000000")
+        self.canvas = tk.Canvas(self, bg="#000000", highlightthickness=0, bd=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.photo = None
+        self.title = "Search"
+        self.poll_after = None
 
-    def update_search(self, query, active_char, loading, status=None):
-        self.query_label.configure(text=query)
-        self.letter_label.configure(text=active_char)
-        loading_text = "Loading..." if loading else (status or "")
-        self.loading_label.configure(text=loading_text)
+    def draw(self, typing_page, loading, status):
+        import text_entry
+        r = typing_page.live_render
+        W, H = max(self.winfo_width(), 320), max(self.winfo_height(), 240)
+        chars = getattr(typing_page, "CHARS", text_entry.LETTERS)
+        status = "Searching..." if loading else (getattr(typing_page, "voice_status", "") or status or "")
+        img = text_entry.render(settings.theme(), (W, H), self.title,
+                                "" if getattr(typing_page, "listening", False) else r.query, chars,
+                                r.active_char % len(chars), view_model._header_info(),
+                                typing_page.entry_hints(), typing_page.entry_placeholder(), status)
+        self.photo = ImageTk.PhotoImage(img)
+        self.canvas.delete("all")
+        self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
+        if getattr(typing_page, "listening", False) and not self.poll_after:
+            self.poll_after = self.after(400, lambda: self._poll(typing_page))
+
+    def _poll(self, typing_page):
+        """While listening: stop at the recording's time limit."""
+        import voice
+        self.poll_after = None
+        if typing_page is not page or not typing_page.listening:
+            return
+        if not voice.recording():
+            typing_page.finish_listening()
+        else:
+            self.poll_after = self.after(400, lambda: self._poll(typing_page))
 
 
 # ---------------------------------------------------------------------------
@@ -742,7 +796,7 @@ def apply_theme(app):
 def themed_progress_frame(theme):
     """prog_frame.png with Spotify green -> theme fg and near-black -> theme bg."""
     pal = themes.PALETTES[theme]
-    img = flattenAlpha(Image.open("prog_frame.png")).convert("RGB")
+    img = flattenAlpha(Image.open(asset("prog_frame.png"))).convert("RGB")
     if theme == "spotify":
         return img
     fg = tuple(int(pal["fg"][i:i + 2], 16) for i in (1, 3, 5))
@@ -849,39 +903,93 @@ class NowPlayingFrame(tk.Frame):
         self.active = False
         self.update_time = False
         self.configure(bg=SPOT_BLACK)
-        self.header_label = tk.Label(self, text ="Now Playing", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN) 
-        self.header_label.grid(sticky='we', padx=(0, 10))
+        # same top bar as the menus (title, play state, Wi-Fi and Bluetooth icons),
+        # drawn by themes.py. header_label only holds the title text now.
+        self.header_label = tk.Label(self, text ="Now Playing", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN)
+        self.header_canvas = tk.Canvas(self, bg=SPOT_BLACK, highlightthickness=0, bd=0, height=int(60 * SCALE))
+        self.header_canvas.grid(row=0, column=0, sticky='we', pady=(0, 8))
+        self.header_photo = None
+        self.header_key = None
         self.grid_columnconfigure(0, weight=1)
-        divider = tk.Canvas(self)
-        divider.configure(bg=SPOT_GREEN, height=DIVIDER_HEIGHT, bd=0, highlightthickness=0, relief='ridge')
-        divider.grid(row = 1, column = 0, sticky ="we", pady=10, padx=(10, 30))
         contentFrame = tk.Canvas(self, bg=SPOT_BLACK, highlightthickness=0, relief='ridge')
         contentFrame.grid(row = 2, column = 0, sticky ="nswe")
         contentFrame.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
         self.context_label = tk.Label(contentFrame, text ="", font = MED_FONT, background=SPOT_BLACK, foreground=SPOT_GREEN) 
         self.context_label.grid(row=0, column=0,sticky ="w", padx=int(50 * SCALE))
-        self.artist_label = tk.Label(contentFrame, text ="", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN) 
-        self.artist_label.grid(row=2, column=0,sticky ="we", padx=(10, 30))
-        self.album_label = tk.Label(contentFrame, text ="", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN) 
-        self.album_label.grid(row=3, column=0,sticky ="we", padx=(10, 30))
-        self.track_label = Marquee(contentFrame, text="")
-        self.track_label.grid(row=1, column=0,sticky ="we", padx=(30, 50))
+        # Body: cover art on the left (only when the song has some) and a text
+        # area that slides between song info and device info (center button).
+        self.body = tk.Frame(contentFrame, bg=SPOT_BLACK)
+        self.body.grid(row=1, column=0, rowspan=3, sticky="we", padx=(10, 30))
+        self.body.grid_columnconfigure(1, weight=1)
+        self.art_label = tk.Label(self.body, bg=SPOT_BLACK, bd=0, highlightthickness=0)
+        self.art_photo = None
+        self.art_path = None
+        self.art_size = 0
+        self.viewport = tk.Frame(self.body, bg=SPOT_BLACK, height=1)
+        self.viewport.grid(row=0, column=1, sticky="we")
+        self.large_font = tkfont.Font(font=LARGEFONT)
+        self.med_font = tkfont.Font(font=MED_FONT)
+        # song lines and times: a little smaller than the header
+        self.song_font_spec = ("ChicagoFLF", int(60 * SCALE))
+
+        self.song_pane = tk.Frame(self.viewport, bg=SPOT_BLACK)
+        self.song_pane.grid_columnconfigure(0, weight=1)
+        # every line scrolls sideways when it's too long to fit
+        line_pad = 8
+        self.track_label = Marquee(self.song_pane, text="", font=self.song_font_spec, pad=line_pad)
+        self.track_label.grid(row=0, column=0, sticky="we")
+        self.artist_label = Marquee(self.song_pane, text="", font=self.song_font_spec, pad=line_pad)
+        self.artist_label.grid(row=1, column=0, sticky="we")
+        self.album_label = Marquee(self.song_pane, text="", font=self.song_font_spec, pad=line_pad)
+        self.album_label.grid(row=2, column=0, sticky="we")
+        self.song_lines = (self.track_label, self.artist_label, self.album_label)
+
+        self.device_pane = tk.Frame(self.viewport, bg=SPOT_BLACK)
+        self.device_pane.grid_columnconfigure(0, weight=1)
+        self.device_name_label = Marquee(self.device_pane, text="", font=self.song_font_spec, pad=line_pad)
+        self.device_name_label.grid(row=0, column=0, sticky="we")
+        self.volume_canvas = tk.Canvas(self.device_pane, height=self.large_font.metrics("linespace"),
+                                       bg=SPOT_BLACK, highlightthickness=0, bd=0)
+        self.volume_canvas.grid(row=1, column=0, sticky="we", padx=(line_pad, line_pad))
+        self.source_label = Marquee(self.device_pane, text="", font=MED_FONT, pad=line_pad)
+        self.source_label.grid(row=2, column=0, sticky="we")
+        self.device_lines = (self.device_name_label, self.source_label)
+        for line in self.device_lines:
+            line.set_active(False)          # hidden until the center button shows them
+
+        self.show_device = False   # which pane the center button has selected
+        self.slide = 0.0           # 0 = song info showing, 1 = device info showing
+        self.slide_after = None
+        self.cached_volume_draw = None
+        self._place_panes()
         self.progress_frame = tk.Canvas(contentFrame, height=int(72 * SCALE), bg=SPOT_BLACK, highlightthickness=0)
-        self.progress_frame.grid(row=4, column=0,sticky ="we", pady=(int(52 * SCALE), 0), padx=(30, 50))
-        self.frame_img = ImageTk.PhotoImage(flattenAlpha(Image.open('prog_frame.png')))
+        self.progress_frame.grid(row=4, column=0,sticky ="we", padx=(30, 50))
+        self.frame_img = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('prog_frame.png'))))
+        # volume bar: slides in over the progress bar while the wheel changes the volume
+        self.vol_canvas = tk.Canvas(contentFrame, bg=SPOT_BLACK, highlightthickness=0, bd=0)
+        self.vol_photo = None
+        self.vol_key = None
+        self.vol_slide = 0.0
+        self.vol_slide_after = None
+        self.after(80, self._watch_volume)
         self.time_frame = tk.Canvas(contentFrame, bg=SPOT_BLACK, highlightthickness=0)
-        self.time_frame.grid(row=5, column=0,sticky ="we", padx=0, pady=(10, 0))
+        self.time_frame.grid(row=5, column=0,sticky ="we", padx=0)
         self.time_frame.grid_columnconfigure(0, weight=1)
-        self.elapsed_time = tk.Label(self.time_frame, text ="00:00", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN)
+        self.elapsed_time = tk.Label(self.time_frame, text ="00:00", font = self.song_font_spec, background=SPOT_BLACK, foreground=SPOT_GREEN)
         self.elapsed_time.grid(row=0, column=0, sticky ="nw", padx = int(40 * SCALE))
-        self.remaining_time = tk.Label(self.time_frame, text ="-00:00", font = LARGEFONT, background=SPOT_BLACK, foreground=SPOT_GREEN)
+        self.remaining_time = tk.Label(self.time_frame, text ="-00:00", font = self.song_font_spec, background=SPOT_BLACK, foreground=SPOT_GREEN)
         self.remaining_time.grid(row=0, column=1, sticky ="ne", padx = int(60 * SCALE))
         self.cached_album = None
         self.cached_artist = None
         self.output_label = tk.Label(contentFrame, text ="", font = MED_FONT, background=SPOT_BLACK, foreground=SPOT_GREEN)
         self.output_label.grid(row=0, column=0, sticky ="e", padx=(10, 30))
         self.cached_output = None
+        # share the spare height between the rows (each sits centered in its share),
+        # so the gaps are even instead of all of it piling up at the bottom
+        for row, weight in ((0, 2), (1, 3), (4, 3), (5, 3), (6, 1)):
+            contentFrame.grid_rowconfigure(row, weight=weight)
+        tk.Frame(contentFrame, bg=SPOT_BLACK, height=1).grid(row=6, column=0)
 
     # --- iPod theme: classic Mac (Aqua) progress bar --------------------------------
     AQUA_TRACK = [(0.0, "#FBFBFB"), (0.5, "#E4E4E4"), (1.0, "#F4F4F4")]
@@ -901,7 +1009,7 @@ class NowPlayingFrame(tk.Frame):
         w = c.winfo_width()
         if w < 50:
             return False
-        bh = max(12, int(34 * SCALE))
+        bh = max(16, int(46 * SCALE))
         cy = (self.frame_img.height() - 1) / 2
         x0, x1 = 6, w - 6
         y0 = int(cy - bh / 2)
@@ -959,14 +1067,224 @@ class NowPlayingFrame(tk.Frame):
                 c.coords(item, x0, y0 + row, right, y0 + row + 1)
 
     def update_output(self):
-        text = bt_audio.volume_message() or spotify_manager.player_status
-        if not text:
-            name = bt_audio.output_name()
-            text = ("On: " + name) if name else ""
+        # Top-right corner: only short-lived messages. The output device lives on
+        # the device info pane now (center button).
+        text = spotify_manager.player_status
         text = text if len(text) <= 22 else text[0:19] + "..."
         if text != self.cached_output:
             self.output_label.configure(text=text)
             self.cached_output = text
+
+    # --- Song info / device info panes ------------------------------------------
+    def toggle_info(self):
+        """Center button: slide between song info and device info."""
+        self.show_device = not self.show_device
+        self.update_device_pane()
+        self.update_output()
+        self._animate_slide()
+
+    def _place_panes(self):
+        w = max(1, self.viewport.winfo_width())
+        e = self.slide * self.slide * (3 - 2 * self.slide)   # ease in and out
+        self.song_pane.place(x=int(-w * e), y=0, relwidth=1, relheight=1)
+        self.device_pane.place(x=int(w * (1 - e)), y=0, relwidth=1, relheight=1)
+
+    def _animate_slide(self):
+        if self.slide_after:
+            self.after_cancel(self.slide_after)
+            self.slide_after = None
+        target = 1.0 if self.show_device else 0.0
+        step = 0.125
+        if abs(target - self.slide) <= step:
+            self.slide = target
+        else:
+            self.slide += step if target > self.slide else -step
+        self._place_panes()
+        if self.slide != target:
+            self.slide_after = self.after(20, self._animate_slide)
+        else:
+            # slide finished: only the visible pane's long lines scroll
+            for line in self.song_lines:
+                line.set_active(not self.show_device)
+            for line in self.device_lines:
+                line.set_active(self.show_device)
+
+    def update_device_pane(self, now_playing=None):
+        now_playing = now_playing or spotify_manager.DATASTORE.now_playing
+        # the Pi has no speaker of its own: only a Bluetooth device counts as an output
+        name = bt_audio.output_name() if bt_audio.bluetooth_connected() else ""
+        self.device_name_label.set_text(name or "No Bluetooth device")
+        uri = (now_playing or {}).get("track_uri") or ""
+        import podcast_player, music_player
+        if podcast_player.is_active():
+            source = "Podcast"
+        elif music_player.is_active() and uri.startswith("/"):
+            source = "iPod Music"
+        elif now_playing:
+            source = "Spotify"
+        else:
+            source = ""
+        self.source_label.set_text(source)
+        self._draw_volume(bt_audio.volume_percent())
+
+    def _draw_volume(self, pct):
+        c = self.volume_canvas
+        w, h = c.winfo_width(), c.winfo_height()
+        pal = themes.PALETTES[settings.theme()]
+        key = (pct, w, h, settings.theme())
+        if w < 20 or key == self.cached_volume_draw:
+            return
+        self.cached_volume_draw = key
+        c.delete("all")
+        label = "--" if pct is None else "%d%%" % pct
+        text_w = self.med_font.measure("150%") + 12
+        bar_h = max(8, int(h * 0.42))
+        x0, x1 = 4, max(10, w - text_w)
+        y0 = (h - bar_h) // 2
+        c.create_rectangle(x0, y0, x1, y0 + bar_h, outline=pal["fg"], width=max(2, int(4 * SCALE)))
+        if pct:
+            fill_to = x0 + (x1 - x0) * min(pct, 100) / 100.0
+            c.create_rectangle(x0, y0, fill_to, y0 + bar_h, outline="", fill=pal["fg"])
+            if pct > 100:       # boost: mark the part above 100% in the accent color
+                c.create_rectangle(x1 - 6, y0, x1, y0 + bar_h, outline="", fill=pal["fg2"])
+        c.create_text(w - 2, h // 2, text=label, anchor="e", font=MED_FONT, fill=pal["fg"])
+
+    def update_art(self, now_playing):
+        size = self.viewport.winfo_height()
+        size = size - size % 8                      # stable sizes keep the cache useful
+        np = now_playing or {}
+        path = np.get("art_url") or np.get("track_uri") or ""   # podcasts: the feed's artwork URL
+        img = cover_art.request(path, size) if size >= 32 else None
+        if img is None:
+            if path != self.art_path:        # new song: drop the old cover (new one may still be loading)
+                self.art_label.grid_remove()
+                self.art_photo = None
+                self.art_path = path
+                self._align_lines("center")
+            return
+        if path == self.art_path and size == self.art_size and self.art_photo is not None:
+            return
+        self.art_photo = ImageTk.PhotoImage(img)
+        self.art_label.configure(image=self.art_photo)
+        # small gap: the lines' own 8 px inset sits right after this
+        self.art_label.grid(row=0, column=0, sticky="nw", padx=(10, 4))
+        self.art_path, self.art_size = path, size
+        self._align_lines("left")
+
+    def _align_lines(self, align):
+        """Text sits just right of the cover art, or centered when there's none."""
+        for line in self.song_lines + self.device_lines:
+            line.set_align(align)
+
+    def update_header(self, title, now_playing):
+        W, H = self.winfo_width(), self.winfo_height()
+        if W < 50 or H < 50:
+            return
+        theme = settings.theme()
+        playing = None if not now_playing else bool(now_playing.get("is_playing"))
+        key = (theme, W, H, title, playing, view_model.wifi.is_connected(), bt_audio.bluetooth_connected())
+        if key == self.header_key:
+            return
+        self.header_key = key
+        top = themes.content_box(theme, (W, H))[1]
+        img = themes.render_frame(theme, (W, H), title, playing, key[5], key[6]).crop((0, 0, W, top))
+        self.header_photo = ImageTk.PhotoImage(img)
+        c = self.header_canvas
+        c.configure(height=top)
+        c.delete("all")
+        c.create_image(0, 0, image=self.header_photo, anchor="nw")
+
+    # --- Volume bar over the progress bar ----------------------------------------
+    def _watch_volume(self):
+        """Slide the volume bar in while the wheel changes the volume, out after."""
+        showing = bool(bt_audio.volume_message())
+        target = 1.0 if showing else 0.0
+        if showing:
+            self._draw_volume_bar(bt_audio.volume_percent())
+        if self.vol_slide != target:
+            step = 0.2
+            if abs(target - self.vol_slide) <= step:
+                self.vol_slide = target
+            else:
+                self.vol_slide += step if target > self.vol_slide else -step
+            if self.vol_slide <= 0:
+                self.vol_canvas.place_forget()
+            else:
+                e = self.vol_slide * self.vol_slide * (3 - 2 * self.vol_slide)
+                self.vol_canvas.place(in_=self.progress_frame, x=int(self.progress_frame.winfo_width() * (1 - e)),
+                                      y=0, relwidth=1, relheight=1)
+            delay = 20
+        else:
+            delay = 80
+        self.after(delay, self._watch_volume)
+
+    def _draw_volume_bar(self, pct):
+        c = self.progress_frame
+        w, h = c.winfo_width(), c.winfo_height()
+        theme = settings.theme()
+        key = (pct, w, h, theme)
+        if w < 50 or h < 8 or key == self.vol_key:
+            return
+        self.vol_key = key
+        pal = themes.PALETTES[theme]
+        k = 3                                         # draw 3x, then scale down: smooth edges
+        img = Image.new("RGB", (w * k, h * k), pal["bg"])
+        d = ImageDraw.Draw(img)
+        geom = getattr(self, "aqua_geom", None)
+        bh = (geom[3] if geom else max(16, int(46 * SCALE))) * k
+        cy = (self.frame_img.height() - 1) / 2 * k
+        y0, y1 = cy - bh / 2, cy + bh / 2
+        ink = "#4A4A4A" if theme == "ipod" else pal["fg"]
+
+        def speaker(x, waves):
+            s = bh * 0.5
+            d.rectangle((x, cy - s * 0.32, x + s * 0.42, cy + s * 0.32), fill=ink)
+            d.polygon([(x + s * 0.3, cy - s * 0.32), (x + s * 0.85, cy - s * 0.8),
+                       (x + s * 0.85, cy + s * 0.8), (x + s * 0.3, cy + s * 0.32)], fill=ink)
+            for i in range(waves):
+                r = s * (0.55 + 0.38 * i)
+                d.arc((x + s * 0.7 - r, cy - r, x + s * 0.7 + r, cy + r), -45, 45, fill=ink, width=max(2, k * 2))
+            return s * (0.85 + 0.4 * waves)
+
+        left_w = speaker(6 * k, 0)
+        right_icon = bh * 0.5 * (0.85 + 0.4 * 3)
+        x0, x1 = 6 * k + left_w + 10 * k, w * k - 6 * k - right_icon - 10 * k
+        speaker(x1 + 10 * k, 3)
+        fill_to = x0 + (x1 - x0) * max(0, min(100, pct or 0)) / 100.0
+        r = bh / 2
+        def pill(box, color):
+            m = Image.new("L", img.size, 0)
+            md = ImageDraw.Draw(m)
+            bx0, by0, bx1, by1 = box
+            if bx1 - bx0 < by1 - by0:
+                md.ellipse(box, fill=255)
+            else:
+                md.ellipse((bx0, by0, bx0 + (by1 - by0), by1), fill=255)
+                md.ellipse((bx1 - (by1 - by0), by0, bx1, by1), fill=255)
+                md.rectangle((bx0 + (by1 - by0) / 2, by0, bx1 - (by1 - by0) / 2, by1), fill=255)
+            if isinstance(color, Image.Image):
+                img.paste(color, (0, 0), m)
+            else:
+                img.paste(color, (0, 0, img.width, img.height), m)
+        if theme == "ipod":
+            def grad(stops):
+                g = Image.new("RGB", img.size, pal["bg"])
+                gd = ImageDraw.Draw(g)
+                for row in range(int(y0), int(y1) + 1):
+                    gd.line((0, row, img.width, row), fill=self._aqua_color(stops, (row - y0) / max(1, bh)))
+                return g
+            pill((x0 - k * 1.5, y0 - k * 1.5, x1 + k * 1.5, y1 + k * 1.5), "#9A9A9A")
+            pill((x0, y0, x1, y1), grad(self.AQUA_TRACK))
+            if fill_to > x0 + 2:
+                pill((x0, y0, max(fill_to, x0 + bh), y1), grad(self.AQUA_FILL))
+        else:
+            pill((x0, y0, x1, y1), pal["fg"])
+            pill((x0 + 2 * k, y0 + 2 * k, x1 - 2 * k, y1 - 2 * k), pal["bg"])
+            if fill_to > x0 + 2:
+                pill((x0, y0, max(fill_to, x0 + bh), y1), pal["fg"])
+        self.vol_photo = ImageTk.PhotoImage(img.resize((w, h), Image.LANCZOS))
+        self.vol_canvas.delete("all")
+        self.vol_canvas.create_image(0, 0, image=self.vol_photo, anchor="nw")
 
     def update_now_playing(self, now_playing):
         self.update_output()
@@ -979,23 +1297,25 @@ class NowPlayingFrame(tk.Frame):
                 self.progress = self.progress_frame.create_rectangle(self.progress_start_x, 0, self.midpoint, int(72 * SCALE) , fill=SPOT_GREEN)
                 self.progress_frame.create_image(self.midpoint, (self.frame_img.height() - 1)/2, image=self.frame_img)
                 self.inflated = True
+        # the sliding panes are placed, so size the viewport to the song info's height
+        pane_h = self.song_pane.winfo_reqheight()
+        if pane_h > 1 and pane_h != self.viewport.winfo_reqheight():
+            self.viewport.configure(height=pane_h)
+        if self.slide_after is None:
+            self._place_panes()          # keep pane positions right as the width settles
+        if self.show_device or self.slide_after:
+            self.update_device_pane(now_playing)
+        self.update_art(now_playing)
         if not now_playing:
             return
         self.track_label.set_text(now_playing['name'])
-        artist = now_playing['artist']
-        if self.cached_artist != artist:
-            truncd_artist = artist if len(artist) < 20 else artist[0:17] + "..."
-            self.artist_label.configure(text=truncd_artist)
-            self.cached_artist = artist
-        album = now_playing['album']
-        if self.cached_album != album:
-            truncd_album = album if len(album) < 20 else album[0:17] + "..."
-            self.album_label.configure(text=truncd_album)
-            self.cached_album = album
+        self.artist_label.set_text(now_playing['artist'])
+        self.album_label.set_text(now_playing['album'])
         context_name = now_playing['context_name']
         truncd_context = context_name if context_name else "Now Playing"
         truncd_context = truncd_context if len(truncd_context) < 20 else truncd_context[0:17] + "..."
         self.header_label.configure(text=truncd_context)
+        self.update_header(truncd_context, now_playing)
         update_delta = 0 if not now_playing['is_playing'] else (time.time() - now_playing["timestamp"]) * 1000.0
         adjusted_progress_ms = now_playing['progress'] + update_delta
         adjusted_remaining_ms = max(0, now_playing['duration'] - adjusted_progress_ms)
@@ -1019,13 +1339,13 @@ class NowPlayingFrame(tk.Frame):
 class StartPage(tk.Frame): 
     def __init__(self, parent, controller):
         tk.Frame.__init__(self, parent) 
-        self.green_arrow_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_arrow_grn.png')))
-        self.black_arrow_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_arrow_blk.png')))
-        self.empty_arrow_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_arrow_empty.png')))
-        self.play_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_play.png')))
-        self.pause_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_pause.png')))
-        self.space_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_space.png')))
-        self.wifi_image = ImageTk.PhotoImage(flattenAlpha(Image.open('pod_wifi.png')))
+        self.green_arrow_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_arrow_grn.png'))))
+        self.black_arrow_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_arrow_blk.png'))))
+        self.empty_arrow_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_arrow_empty.png'))))
+        self.play_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_play.png'))))
+        self.pause_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_pause.png'))))
+        self.space_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_space.png'))))
+        self.wifi_image = ImageTk.PhotoImage(flattenAlpha(Image.open(asset('pod_wifi.png'))))
         self.configure(bg=SPOT_BLACK)
         header_container = tk.Canvas(self, bg=SPOT_BLACK, highlightthickness=0, relief='ridge')
         header_container.grid(sticky='we')
@@ -1115,10 +1435,25 @@ class StartPage(tk.Frame):
         arrow.image = arrowImg
 
 def processInput(app, input):
-    global wheel_position, last_button, last_interaction
+    global wheel_position, last_button, last_interaction, swallow_until_release
     position = input[2]
     button = input[0]
     button_state = input[1]
+    # Screen dark (timer or Settings > Backlight > Turn Off Now): a press or
+    # wheel touch only wakes it, so nothing changes without you seeing it.
+    if not backlight.is_on():
+        if button_state != 0:
+            screen_wake()
+            swallow_until_release = True
+            last_interaction = time.time()
+        return
+    if swallow_until_release:
+        if button_state == 0:
+            swallow_until_release = False
+            wheel_position = -1
+            last_button = -1
+        last_interaction = time.time()
+        return
     if button == 29 and button_state == 0:
         wheel_position = -1
     elif wheel_position == -1:
@@ -1160,11 +1495,7 @@ def processInput(app, input):
         onPrevPressed()
         last_button = button
     
-    now = time.time()
-    if (now - last_interaction > SCREEN_TIMEOUT_SECONDS):
-        print("waking")
-        screen_wake()
-    last_interaction = now
+    last_interaction = time.time()
 
 def onKeyPress(event):
     c = event.keysym if platform == 'darwin' else event.keycode
@@ -1193,11 +1524,11 @@ def update_search(q, ch, loading, results):
         page = page.results_page(results) if hasattr(page, "results_page") \
             else SearchResultsPage(page, results)
         render(app, page.render())
-    else:
-        search_page.update_search(q, ch, loading, getattr(page.render(), "status", None))
+    elif hasattr(page, "entry_hints"):
+        search_page.draw(page, loading, getattr(page.render(), "status", None))
 
 def render_search(app, search_render):
-    app.frames[SearchFrame].header_label.configure(text=getattr(search_render, "title", "Search"))
+    app.frames[SearchFrame].title = getattr(search_render, "title", None) or getattr(page, "header", "Search")
     app.show_frame(SearchFrame)
     search_render.subscribe(app, update_search)
 
@@ -1300,11 +1631,20 @@ def _render_now(app, render):
 
 def onPlayPressed():
     global page, app
-    page.nav_play()
+    new_page = page.nav_play()
+    # a typing screen can submit with play and hand back the next page
+    if new_page is not None and new_page is not page and hasattr(new_page, "render") \
+            and hasattr(new_page, "nav_back"):
+        page.render().unsubscribe()
+        page = new_page
     render(app, page.render())
     
 def onSelectPressed():
     global page, app
+    if isinstance(page, NowPlayingPage):
+        # center button on Now Playing: slide between song info and device info
+        app.frames[NowPlayingFrame].toggle_info()
+        return
     if (not page.has_sub_page):
         return
     page.render().unsubscribe()
@@ -1344,6 +1684,7 @@ progress_queue = queue.Queue()
 
 # Show Splash Screen
 app = tkinterApp()
+backlight.on()   # known state: the pin floats until something drives it
 app.set_splash_image("splash_screen_1.png")
 
 # Driver Code 
@@ -1355,7 +1696,10 @@ sock = socket.socket(socket.AF_INET, # Internet
 sock.bind((UDP_IP, UDP_PORT))
 sock.setblocking(0)
 socket_list = [sock]
-loop_count = 0
+LOOP_MS_ON = 10        # click wheel polling while the screen is lit
+LOOP_MS_OFF = 500      # ... and while it's dark
+PAGE_REFRESH_S = 0.6   # same as the old "every 300 passes of 2 ms"
+next_page_refresh = 0.0
 isStartingUp = True
 STARTUP_DEADLINE = time.time() + 45
 
@@ -1363,8 +1707,23 @@ STARTUP_DEADLINE = time.time() + 45
 refresh_thread = threading.Thread(target=start_refresh, args=(progress_queue,))
 app.after(1000, refresh_thread.start)
 
+next_sleep_check = 0.0
+
+def check_screen_sleep():
+    """Darken the screen after Settings > Backlight's timer. Checked 4 times a
+    second, so even the 2-second timer is on time."""
+    global next_sleep_check
+    now = time.time()
+    if now < next_sleep_check:
+        return
+    next_sleep_check = now + 0.25
+    timeout = backlight.timeout_seconds()      # 0 = never
+    if (timeout and now - last_interaction > timeout and backlight.is_on()
+            and not getattr(page, "keeps_screen_on", False)):
+        screen_sleep()
+
 def app_main_loop():
-    global app, page, loop_count, last_interaction, screen_on, isStartingUp
+    global app, page, next_page_refresh, last_interaction, screen_on, isStartingUp
     if (isStartingUp and time.time() > STARTUP_DEADLINE):
         print("Startup is taking too long; showing the menu anyway")
         isStartingUp = False
@@ -1398,17 +1757,18 @@ def app_main_loop():
         if _pending_render is not None:
             pending, _pending_render = _pending_render, None
             _render_now(app, pending)
-        loop_count += 1
-        if (loop_count >= 300):
-            if (time.time() - last_interaction > SCREEN_TIMEOUT_SECONDS and screen_on
-                    and not getattr(page, "keeps_screen_on", False)):
-                screen_sleep()
+        check_screen_sleep()
+        # periodic redraw of the current page; skipped while the screen is dark
+        if backlight.is_on() and time.time() >= next_page_refresh:
+            next_page_refresh = time.time() + PAGE_REFRESH_S
             render(app, page.render())
-            loop_count = 0
     except:
         pass
     finally:
-        app.after(2, app_main_loop)
+        # Every pass handles all queued wheel packets, then draws once. 10 ms is
+        # under one display frame, so the wheel feels the same as the old 2 ms;
+        # while the screen is dark a touch only wakes it, so 500 ms is plenty.
+        app.after(LOOP_MS_ON if backlight.is_on() else LOOP_MS_OFF, app_main_loop)
 
 app.bind('<KeyPress>', onKeyPress)
 app.after(5, app_main_loop)

@@ -56,7 +56,7 @@ SYSTEM_FILES="
 
 # 5. Private: Wi-Fi networks and passwords, Bluetooth pairings, old Spotify keys.
 "${SSH[@]}" 'sudo tar czf - /etc/wpa_supplicant/wpa_supplicant.conf /var/lib/bluetooth \
-    /etc/xdg/openbox/environment /home/pi/.config/autostart 2>/dev/null' > "$KIT.new/private/private.tgz"
+    /etc/xdg/openbox/environment /home/pi/.config/autostart /home/pi/.config/spotifypod/piercam_key /home/pi/.config/spotifypod/gemini_key /home/pi/.config/spotifypod/youtube_key 2>/dev/null' > "$KIT.new/private/private.tgz"
 chmod 700 "$KIT.new/private"; chmod 600 "$KIT.new/private/private.tgz"
 
 # 6. Record what was captured.

@@ -103,6 +103,63 @@ def _parse(xml_bytes):
     return out
 
 
+# --- search (YouTube Data API v3; needs a standard Google API key) ----------------------
+KEY_FILE = os.path.expanduser("~/.config/spotifypod/youtube_key")
+SEARCH_RESULTS = 15
+
+
+def has_search_key():
+    return os.path.exists(KEY_FILE)
+
+
+def search(query):
+    """Videos matching query, newest-format dicts like the channel feeds. Raises
+    RuntimeError with a short message when search can't run."""
+    import json as _json
+    import urllib.error
+    import urllib.request
+    try:
+        with open(KEY_FILE) as f:
+            key = f.read().strip()
+    except OSError:
+        raise RuntimeError("YouTube search needs a key in ~/.config/spotifypod/youtube_key")
+    q = urllib.parse.urlencode({"part": "snippet", "q": query, "type": "video", "maxResults": SEARCH_RESULTS,
+                                "videoDuration": "any", "safeSearch": "moderate"})
+    req = urllib.request.Request("https://www.googleapis.com/youtube/v3/search?" + q,
+                                 headers={"x-goog-api-key": key, "User-Agent": "spotifypod"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = _json.load(r)
+    except urllib.error.HTTPError as e:
+        print("youtube search HTTP %d: %s" % (e.code, e.read()[:200]))
+        raise RuntimeError({400: "YouTube didn't accept the search.", 401: "The YouTube key was refused.",
+                            403: "The YouTube key was refused or is over its daily limit."}
+                           .get(e.code, "YouTube error %d." % e.code))
+    out = []
+    for item in data.get("items", []):
+        vid = (item.get("id") or {}).get("videoId")
+        sn = item.get("snippet") or {}
+        if not vid or sn.get("liveBroadcastContent") == "live":
+            continue
+        published = 0
+        try:
+            from datetime import datetime
+            published = datetime.fromisoformat(sn.get("publishedAt", "").replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+        import html
+        out.append({"id": vid, "title": html.unescape(sn.get("title", "")),
+                    "channel": html.unescape(sn.get("channelTitle", "")), "published": published,
+                    "thumb": "https://i.ytimg.com/vi/%s/hqdefault.jpg" % vid})
+
+    def thumbs():
+        for v in out:
+            if news._download(v["thumb"]):
+                _bump()
+    threading.Thread(target=thumbs, daemon=True).start()
+    return out
+
+
 def videos():
     with _lock:
         _load_cache()
@@ -191,7 +248,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         if url.path == "/player":
-            with open(os.path.join(HERE, "youtube_player.html"), encoding="utf-8") as f:
+            with open(os.path.join(HERE, "assets", "youtube_player.html"), encoding="utf-8") as f:
                 self._send(f.read(), "text/html")
         elif url.path == "/cmd":
             self._send(_cmd.pop(0) if _cmd else "")

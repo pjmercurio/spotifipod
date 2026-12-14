@@ -1,0 +1,12 @@
+[Unit]
+Description=Pier Cam archive API (for the iPod)
+After=network-online.target
+
+[Service]
+User=pi
+ExecStart=/usr/bin/python3 /home/pi/Documents/piercam/piercam_server.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

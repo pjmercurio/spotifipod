@@ -1,0 +1,10 @@
+[Unit]
+Description=Take one Pier Cam photo if it's daylight at the pier
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+Nice=10
+ExecStart=/usr/bin/python3 /home/pi/Documents/piercam/capture.py
+TimeoutStartSec=420

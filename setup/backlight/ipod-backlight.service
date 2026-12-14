@@ -1,0 +1,12 @@
+[Unit]
+Description=Turn on the iPod LCD backlight (PWM on GPIO 18) early in boot
+DefaultDependencies=no
+After=systemd-udevd.service systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ipod-backlight-init
+
+[Install]
+WantedBy=sysinit.target

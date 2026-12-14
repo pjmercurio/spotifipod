@@ -1,0 +1,15 @@
+[Unit]
+Description=Send Bluetooth call audio (SCO) over HCI, so bluealsa can use headset mics
+After=hciuart.service bluetooth.service
+Requires=bluetooth.service
+Before=bluealsa.service
+
+[Service]
+Type=oneshot
+# Broadcom vendor command: route SCO to the host instead of the chip PCM pins
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/bin/hcitool cmd 0x3f 0x1c 0x01 0x02 0x00 0x01 0x01
+RemainAfterExit=yes
+
+[Install]
+WantedBy=bluetooth.target

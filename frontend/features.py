@@ -21,3 +21,12 @@ SURF_SPOT = None
 
 # YouTube: channels whose latest videos show in the YouTube app (@handles or UC... IDs)
 YOUTUBE_CHANNELS = ["@wsl", "@NASA"]
+
+# Pier Cam: hourly daylight photos from the archive on the Pi 4 (backend/piercam).
+# The API key goes in ~/.config/spotifypod/piercam_key on the iPod, not here.
+PIERCAM_API = "https://piercam.paulmercur.io"
+PIERCAM_COUNT = 48
+
+# Google menu item: Gemini answers (key in ~/.config/spotifypod/gemini_key)
+# gemini-flash-latest answered but took ~30 s; the lite model answers in about a second
+GEMINI_MODEL = "gemini-3.5-flash-lite"

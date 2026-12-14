@@ -3,13 +3,14 @@ import weather
 import marine
 import settings
 import system_info
-import skyguard
-import subhunt
-import rebound
-import solitaire
+from games import skyguard, subhunt, rebound, coastline, ridgerun, solitaire
 import news
 import youtube
 import vinyl
+import piercam
+import gemini_search
+import text_entry
+import voice
 import themes
 import features
 import local_music
@@ -18,6 +19,7 @@ import wifi
 import podcasts
 import podcast_player
 import bt_audio
+import backlight
 import re as re
 from functools import lru_cache
 import time
@@ -141,6 +143,12 @@ class NowPlayingRendering(Rendering):
         self.callback = None
         self.app = None
 
+def _is_playing_now(uri):
+    """True when uri (a song's path or an episode's audio URL) is what's playing."""
+    np = spotify_manager.DATASTORE.now_playing
+    return bool(uri) and bool(np) and np.get("track_uri") == uri
+
+
 class NowPlayingCommand():
     def __init__(self, runnable = lambda:()):
         self.has_run = False
@@ -183,40 +191,102 @@ class SearchRendering(Rendering):
         self.app = None
 
 class SearchPage():
+    """Typing screen (text_entry.py): the wheel picks a character, select adds
+    it, << deletes, >> adds a space, play submits."""
+    CHARS = text_entry.LETTERS
+    MAX_LEN = 40
+    PLACEHOLDER = "Search..."
+    SUBMIT = "search"
+    VOICE = True               # with nothing typed, play listens (voice.py)
+
     def __init__(self, previous_page):
         self.header = "Search"
         self.has_sub_page = True
         self.previous_page = previous_page
         self.live_render = SearchRendering("", 0)
         self.is_title = False
+        self.listening = False
+        self.voice_status = ""
+
+    # --- voice: play with nothing typed listens; play again searches what it heard
+    def start_listening(self):
+        err = voice.begin()
+        self.listening, self.voice_status = not err, err
+        self.live_render.refresh()
+
+    def finish_listening(self, send=True):
+        self.listening = False
+        wav = voice.end()
+        if not send:
+            self.voice_status = ""
+        elif not wav:
+            self.voice_status = voice.error
+        else:
+            self.voice_status = "Understanding..."
+
+            def work():
+                try:
+                    text = gemini_search.transcribe(wav)
+                except Exception as e:
+                    self.voice_status = str(e) if isinstance(e, RuntimeError) else "Couldn't understand that."
+                    self.live_render.refresh()
+                    return
+                self.voice_status = ""
+                self.live_render.query = text[:self.MAX_LEN]
+                self.run_search(self.live_render.query)
+            threading.Thread(target=work, daemon=True).start()
+        self.live_render.refresh()
+
+    def _add(self, c):
+        if len(self.live_render.query) < self.MAX_LEN:
+            self.live_render.query += c
+        self.live_render.refresh()
 
     def nav_prev(self):
+        if self.listening:
+            return
         self.live_render.query = self.live_render.query[0:-1]
+        self.voice_status = ""
         self.live_render.refresh()
 
     def nav_next(self):
-        if len(self.live_render.query) > 15:
-            return
-        active_char = ' ' if self.live_render.active_char == 26 \
-          else chr(self.live_render.active_char + ord('a')) 
-        self.live_render.query += active_char
-        self.live_render.active_char = 0
-        self.live_render.refresh()
+        q = self.live_render.query
+        if q and not q.endswith(" ") and not self.listening:
+            self._add(" ")
 
     def nav_play(self):
-        pass
+        if self.listening:
+            self.finish_listening()
+        elif self.live_render.query.strip() and not self.live_render.loading:
+            q = self.live_render.query
+            spotify_manager.run_async(lambda: self.run_search(q))
+        elif self.VOICE and not self.live_render.query and not self.live_render.loading:
+            self.start_listening()
 
     def nav_up(self):
-        self.live_render.active_char += 1
-        if (self.live_render.active_char > 26):
-            self.live_render.active_char = 0
+        if self.listening:
+            return
+        self.live_render.active_char = (self.live_render.active_char + 1) % len(self.CHARS)
+        self.voice_status = ""
         self.live_render.refresh()
 
     def nav_down(self):
-        self.live_render.active_char -= 1
-        if (self.live_render.active_char < 0):
-            self.live_render.active_char = 26
+        if self.listening:
+            return
+        self.live_render.active_char = (self.live_render.active_char - 1) % len(self.CHARS)
+        self.voice_status = ""
         self.live_render.refresh()
+
+    def entry_hints(self):
+        if self.listening:
+            return ["Play: done   Menu: cancel"]
+        speak = self.VOICE and not self.live_render.query
+        return text_entry.hints("speak" if speak else self.SUBMIT)
+
+    def entry_placeholder(self):
+        if self.listening:
+            return "Listening... speak now"
+        return self.PLACEHOLDER + (" or press play to speak" if self.VOICE else "")
 
     def run_search(self, query):
         self.live_render.loading = True
@@ -226,10 +296,15 @@ class SearchPage():
         self.live_render.refresh()
 
     def nav_select(self):
-        spotify_manager.run_async(lambda: self.run_search(self.live_render.query))
+        if not self.listening:
+            self.voice_status = ""
+            self._add(self.CHARS[self.live_render.active_char % len(self.CHARS)])
         return self
 
     def nav_back(self):
+        if self.listening:                 # cancel
+            self.finish_listening(send=False)
+            return self
         return self.previous_page
 
     def render(self):
@@ -843,7 +918,14 @@ class WifiPasswordRendering(SearchRendering):
 
 
 class WifiPasswordPage(SearchPage):
-    """Wheel picks a character, >> adds it, << deletes, select joins."""
+    """Wheel picks a character, select adds it, << deletes, >> adds a space,
+    play joins."""
+    CHARS = WIFI_CHARS
+    MAX_LEN = 63
+    PLACEHOLDER = "Password"
+    SUBMIT = "join"
+    VOICE = False              # never speak a password out loud
+
     def __init__(self, previous_page, network):
         super().__init__(previous_page)
         self.network = network
@@ -851,22 +933,14 @@ class WifiPasswordPage(SearchPage):
         self.live_render = WifiPasswordRendering(network["ssid"])
 
     def nav_next(self):
-        if len(self.live_render.query) >= 63:
-            return
-        self.live_render.query += WIFI_CHARS[self.live_render.active_char]
-        self.live_render.refresh()
+        self._add(" ")                 # passwords can have several spaces in a row
 
-    def nav_up(self):
-        self.live_render.active_char = (self.live_render.active_char + 1) % len(WIFI_CHARS)
-        self.live_render.refresh()
-
-    def nav_down(self):
-        self.live_render.active_char = (self.live_render.active_char - 1) % len(WIFI_CHARS)
-        self.live_render.refresh()
-
-    def nav_select(self):
+    def nav_play(self):
+        """Returns the page that joins the network (spotifypod switches to it)."""
+        if self.listening:
+            return None
         if not self.live_render.query:
-            return self
+            return None
         page = WifiConnectPage(self.previous_page, self.network)
         page.start(self.live_render.query)
         return page
@@ -980,7 +1054,10 @@ class LocalTrackListPage(AsyncListPage):
         def start():
             music_player.play(queue, index, context)
             spotify_manager.playback_started()
-        command = NowPlayingCommand(lambda: spotify_manager.run_async(start))
+        if _is_playing_now(track.path) and music_player.is_active():
+            command = NowPlayingCommand()      # already playing: just show it
+        else:
+            command = NowPlayingCommand(lambda: spotify_manager.run_async(start))
         title = "%s - %s" % (track.title, track.artist) if self.show_artist else track.title
         return NowPlayingPage(self, title, command)
 
@@ -1105,11 +1182,16 @@ class PodcastShowPage(AsyncListPage):
             podcast_player.play(episode, index + 1, total)
             spotify_manager.podcast_started()
 
-        command = NowPlayingCommand(lambda: spotify_manager.run_async(start))
+        if _is_playing_now(episode.audio_url) and podcast_player.is_active():
+            command = NowPlayingCommand()      # already playing: just show it
+        else:
+            command = NowPlayingCommand(lambda: spotify_manager.run_async(start))
         return NowPlayingPage(self, episode.title, command)
 
 
 class PodcastSearchPage(SearchPage):
+    PLACEHOLDER = "Show name..."
+
     def __init__(self, previous_page):
         super().__init__(previous_page)
         self.header = "Search Podcasts"
@@ -1231,97 +1313,121 @@ def _mem_available_mb():
             if line.startswith("MemAvailable:"):
                 return int(line.split()[1]) // 1024
     return 9999
-PIER_CAM_URL = "https://portal.hdontap.com/s/embed?stream=scripps_pier-underwater-CUST&ratio=16:9&fluid=true"
-
-
 class PierCamPage(MenuPage):
-    """Scripps Pier underwater cam, shown full-screen in the surf browser.
-    The menu button closes it."""
-    keeps_screen_on = True
+    """Scripps Pier underwater cam: hourly daylight photos from the archive on the
+    Pi 4 (see piercam.py), full screen. Wheel steps through older/newer photos,
+    select shows or hides the date overlay, play/pause jumps to the newest and
+    checks for new ones, menu goes back."""
 
     def __init__(self, previous_page):
         super().__init__("Pier Cam", previous_page, has_sub_page=True)
-        self.proc = None
+        self.index = 0
+        self.overlay = False
+        self.live_render = NewsRendering(self)
+        self.opened = False
+        self._photo = (None, None)          # (path, resized image) of the last drawn photo
 
-    def start(self):
-        """Open the cam once per visit (select retries if it closed)."""
-        import os
-        if self.proc is not None:
-            return
-        env = dict(os.environ, DISPLAY=":0")
-        # Decode in software: with only 64 MB of GPU memory the hardware decoder
-        # (bcm2835-codec) times out and has crashed the kernel on close, hanging reboots.
-        env["GST_PLUGIN_FEATURE_RANK"] = ",".join(
-            d + ":NONE" for d in ("v4l2h264dec", "v4l2h265dec", "v4l2mpeg4dec", "v4l2mpeg2dec",
-                                  "v4l2vp8dec", "v4l2vp9dec", "v4l2jpegdec"))
-        # own process group, so closing it also ends WebKit's helper processes
-        global PIER_CAM_STATUS
-        PIER_CAM_STATUS = ""
-        self.proc = subprocess.Popen(["surf", "-F", "-K", "-S", "-b", "file:///home/pi/.surf/piercam.html"],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
-                                     start_new_session=True)
-        threading.Thread(target=self._guard, args=(self.proc,), daemon=True).start()
-
-    def _guard(self, proc):
-        """While the cam runs: make its processes the first the kernel would kill,
-        and close it ourselves if memory gets low, so the iPod never freezes."""
-        import time
-        global PIER_CAM_STATUS
-        while proc.poll() is None and self.proc is proc:
-            for name in ("surf", "WebKitWebProces", "WebKitNetworkPr"):
-                pids = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
-                for pid in pids:
-                    try:
-                        with open("/proc/%s/oom_score_adj" % pid, "w") as f:
-                            f.write("1000")
-                    except OSError:
-                        pass
-            free = _mem_available_mb()
-            if free < PIER_CAM_MIN_FREE_MB:
-                print("Pier Cam: only %d MB free, closing it" % free)
-                PIER_CAM_STATUS = "Not enough memory for Pier Cam"
-                self.stop()
-                return
-            time.sleep(1)
-
-    def stop(self):
-        import os, signal
-        if self.proc is not None:
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(self.proc.pid, sig)
-                except ProcessLookupError:
-                    break
-                try:
-                    self.proc.wait(2)
-                    break
-                except Exception:
-                    pass
-        # WebKit helpers can outlive surf; clear any strays
-        subprocess.run(["pkill", "-x", "WebKitWebProces"], stderr=subprocess.DEVNULL)
-        subprocess.run(["pkill", "-x", "WebKitNetworkPr"], stderr=subprocess.DEVNULL)
-        self.proc = None
-
-    def total_size(self):
-        return 0
-
-    def nav_select(self):
-        global PIER_CAM_STATUS
-        if self.proc is not None and self.proc.poll() is not None:
-            self.stop()   # closed or crashed: select reopens it
-        PIER_CAM_STATUS = ""
-        return self
-
-    def nav_back(self):
-        global PIER_CAM_STATUS
-        PIER_CAM_STATUS = ""
-        self.stop()
-        return self.previous_page
+    def _current(self):
+        if not piercam.photos:
+            return None
+        self.index = max(0, min(self.index, len(piercam.photos) - 1))
+        return piercam.photos[self.index]
 
     def render(self):
-        if not PIER_CAM_STATUS:      # after a memory close, only select reopens it
-            self.start()
-        return PIER_CAM_RENDERING
+        if not self.opened:
+            self.opened = True
+            self.index = 0
+            self.overlay = False
+            piercam.refresh()
+        return self.live_render
+
+    LOAD_MORE_WITHIN = 12             # start fetching the next page this close to the end
+
+    def nav_up(self):                 # clockwise: older
+        if self.index < len(piercam.photos) - 1:
+            self.index += 1
+            self._fetch_if_missing()
+        if self.index >= len(piercam.photos) - self.LOAD_MORE_WITHIN:
+            piercam.load_more()
+
+    def nav_down(self):               # counter-clockwise: newer
+        if self.index > 0:
+            self.index -= 1
+            self._fetch_if_missing()
+
+    def _fetch_if_missing(self):
+        p = self._current()
+        if p and not piercam.has_image(p["name"]):
+            piercam.want_images([p["name"]], first=True)
+
+    def nav_select(self):
+        self.overlay = not self.overlay
+        return self
+
+    def nav_play(self):
+        self.index = 0
+        piercam.refresh()
+
+    def nav_back(self):
+        self.opened = False
+        return self.previous_page
+
+    def state_key(self):
+        p = self._current()
+        return (piercam.version, piercam.loading, piercam.error, self.index, self.overlay, piercam.more,
+                p and p["name"], p and piercam.has_image(p["name"]))
+
+    def _fill(self, path, size):
+        """The photo scaled to cover the whole screen, cropped at the sides."""
+        from PIL import Image
+        if self._photo[0] == (path, size):
+            return self._photo[1]
+        im = Image.open(path).convert("RGB")
+        W, H = size
+        scale = max(W / im.width, H / im.height)
+        im = im.resize((max(W, round(im.width * scale)), max(H, round(im.height * scale))), Image.LANCZOS)
+        left, top = (im.width - W) // 2, (im.height - H) // 2
+        im = im.crop((left, top, left + W, top + H))
+        self._photo = ((path, size), im)
+        return im
+
+    def compose(self, theme, size, info):
+        from PIL import Image, ImageDraw
+        W, H = size
+        p = self._current()
+        img = None
+        if p and piercam.has_image(p["name"]):
+            try:
+                img = self._fill(piercam.image_path(p["name"]), size).copy()
+            except OSError:
+                img = None
+        big, small = themes.font("bold", 26), themes.font("regular", 17)
+        if img is None:
+            img = Image.new("RGB", size, "#0B2A4A")
+            d = ImageDraw.Draw(img)
+            msg = piercam.error or "Loading Pier Cam..."
+            d.text(((W - d.textlength(msg, font=big)) / 2, H / 2 - 16), msg, font=big, fill="#FFFFFF")
+            sub = "Menu to go back"
+            d.text(((W - d.textlength(sub, font=small)) / 2, H / 2 + 22), sub, font=small, fill="#B8CCE4")
+            return img
+        if not self.overlay:
+            return img
+        # date overlay: a dark band along the bottom
+        band = 96
+        shade = Image.new("RGBA", (W, band), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shade)
+        for y in range(band):
+            sd.line([(0, y), (W, y)], fill=(0, 0, 0, int(190 * min(1.0, y / (band * 0.45)))))
+        img = img.convert("RGBA")
+        img.alpha_composite(shade, (0, H - band))
+        img = img.convert("RGB")
+        d = ImageDraw.Draw(img)
+        d.text((20, H - 66), piercam.label(p), font=big, fill="#FFFFFF")
+        count = "%d of %d%s" % (self.index + 1, len(piercam.photos), "+" if piercam.more else "")
+        d.text((W - 20 - d.textlength(count, font=small), H - 60), count, font=small, fill="#D8E2EE")
+        hint = "Wheel: older/newer  \u2022  Play: latest  \u2022  Select: hide"
+        d.text((20, H - 30), hint, font=small, fill="#B8C6D6")
+        return img
 
 
 # ---------------------------------------------------------------------------
@@ -1370,6 +1476,37 @@ class ThemeSettingsPage(ChoicePage):
 
     def choose(self, index):
         settings.set("theme", settings.THEMES[index][0])
+
+
+class BacklightSettingsPage(ChoicePage):
+    """Settings > Backlight: turn the screen off now, brightness (when the PWM
+    overlay is active), and the sleep timer. Brightness changes show at once."""
+    def __init__(self, previous_page):
+        super().__init__("Backlight", previous_page, has_sub_page=True)
+
+    def _rows(self):
+        """[(label, checked, action)] in display order."""
+        rows = [("Turn Off Now", False, backlight.off)]   # any wheel touch or button wakes it
+        if backlight.has_brightness():
+            current = backlight.level()
+            rows += [("Brightness " + label, pct == current, lambda p=pct: backlight.set_level(p))
+                     for pct, label in backlight.LEVELS]
+        current = backlight.timeout_seconds()
+        rows += [("Sleep after " + label, secs == current,
+                  lambda s=secs: settings.set("screen_timeout", s))
+                 for secs, label in backlight.TIMEOUTS]
+        return rows
+
+    def options(self):
+        return [(label, checked) for label, checked, _ in self._rows()]
+
+    def page_at(self, index):
+        if index == 0:     # an action, not an option: no checkbox
+            return PlaceHolderPage("Turn Off Now", self, has_sub_page=False)
+        return super().page_at(index)
+
+    def choose(self, index):
+        self._rows()[index][2]()
 
 
 class SystemRendering(Rendering):
@@ -1498,6 +1635,8 @@ class GamesPage(MenuPage):
             GamePage("Subhunt", subhunt.Game, "subhunt_best", self),
             GamePage("Rebound", rebound.Game, "rebound_best", self),
             GamePage("Solitaire", solitaire.Game, "solitaire_best", self),
+            GamePage("Coastline", coastline.Game, "coastline_best", self),
+            GamePage("Ridge Run", ridgerun.Game, "ridgerun_best", self),
         ]
 
     def total_size(self):
@@ -1634,14 +1773,179 @@ class NewsStoryPage(MenuPage):
 
 
 # ---------------------------------------------------------------------------
+# Google (Gemini answers)
+# ---------------------------------------------------------------------------
+class GooglePage(MenuPage):
+    """Type a question with the wheel, then read Gemini's answer.
+
+    Typing: wheel picks a letter, select adds it, prev deletes, next adds a
+    space, play asks. With nothing typed, play listens to a spoken question
+    from the Bluetooth mic (voice.py) and play again sends it. Answer: wheel
+    scrolls, select starts a new question, menu goes back to edit the
+    question, play asks again after an error."""
+    STEP = 87             # about 3 lines per wheel click
+
+    def __init__(self, previous_page):
+        super().__init__("Google", previous_page, has_sub_page=True)
+        self.query = ""
+        self.char = 0
+        self.asked = None          # the question whose answer is showing, or None while typing
+        self.listening = False
+        self.status = ""           # a note on the typing screen (e.g. the mic didn't start)
+        self.offset = 0
+        self.layer = self.layer_key = None
+        self.live_render = NewsRendering(self)
+
+    def render(self):
+        return self.live_render
+
+    def nav_up(self):
+        if self.asked:
+            self.offset += self.STEP
+        elif not self.listening:
+            self.char = (self.char + 1) % len(gemini_search.CHARS)
+            self.status = ""
+
+    def nav_down(self):
+        if self.asked:
+            self.offset = max(0, self.offset - self.STEP)
+        elif not self.listening:
+            self.char = (self.char - 1) % len(gemini_search.CHARS)
+            self.status = ""
+
+    # --- voice ---------------------------------------------------------------
+    def _start_listening(self):
+        err = voice.begin()
+        self.listening, self.status = not err, err
+
+    def _finish_listening(self, send=True):
+        self.listening = False
+        wav = voice.end()
+        if not send:
+            return
+        if wav:
+            self.asked = gemini_search.ask_audio(wav)
+            self.offset = 0
+        else:
+            self.status = voice.error
+
+    def nav_select(self):
+        if self.listening:
+            return self
+        if self.asked:                 # new question
+            self.asked = None
+            self.query = ""
+            self.char = 0
+        elif len(self.query) < gemini_search.MAX_QUERY:
+            self.query += gemini_search.CHARS[self.char]
+        return self
+
+    def nav_prev(self):
+        if not self.asked and not self.listening:
+            self.query = self.query[:-1]
+
+    def nav_next(self):
+        if not self.asked and not self.listening and self.query and not self.query.endswith(" ") \
+                and len(self.query) < gemini_search.MAX_QUERY:
+            self.query += " "
+
+    def nav_play(self):
+        if self.listening:
+            self._finish_listening()
+        elif self.asked:
+            gemini_search.answer(self.asked, retry=True)   # asks again only if it failed
+        elif not self.query.strip():
+            self._start_listening()
+        elif self.query.strip():
+            self.asked = self.query.strip()
+            self.offset = 0
+            gemini_search.answer(self.asked, retry=True)
+
+    def nav_back(self):
+        if self.listening:             # cancel
+            self._finish_listening(send=False)
+            return self
+        if self.asked:                 # back to editing the question
+            self.asked = None
+            return self
+        return self.previous_page
+
+    def state_key(self):
+        if self.listening and not voice.recording():   # hit the time limit
+            self._finish_listening()
+        return (gemini_search.version, self.query, self.char, self.asked, self.offset,
+                self.listening, self.status)
+
+    def compose(self, theme, size, info):
+        if not self.asked:
+            return gemini_search.render_query(theme, size, self.query, self.char, info,
+                                              self.status, self.listening)
+        rec = gemini_search.answer(self.asked)
+        key = (theme, size, self.asked, gemini_search.version)
+        if key != self.layer_key:
+            self.layer = gemini_search.answer_layout(theme, size, self.asked, rec)
+            self.layer_key = key
+        x0, y0, x1, y1 = themes.content_box(theme, size)
+        self.offset = max(0, min(self.offset, self.layer.height - int(y1 - y0)))
+        return gemini_search.render_answer(theme, size, self.layer, self.offset, info)
+
+
+# ---------------------------------------------------------------------------
 # YouTube
 # ---------------------------------------------------------------------------
+class YouTubeHomePage(MenuPage):
+    """YouTube menu: Latest Videos (your channels) and Search."""
+    def __init__(self, previous_page):
+        super().__init__("YouTube", previous_page, has_sub_page=True)
+        self.pages = [YouTubePage(self), YouTubeSearchPage(self)]
+
+    def total_size(self):
+        return len(self.pages)
+
+    def page_at(self, index):
+        return self.pages[index]
+
+    def nav_select(self):
+        return self.pages[self.index]
+
+
+class YouTubeSearchPage(SearchPage):
+    PLACEHOLDER = "Search YouTube..."
+
+    def __init__(self, previous_page):
+        super().__init__(previous_page)
+        self.header = "Search YouTube"
+
+    def run_search(self, query):
+        self.live_render.loading = True
+        self.live_render.refresh()
+        try:
+            results = youtube.search(query.strip())
+            self.voice_status = "" if results else "No videos found."
+        except Exception as e:
+            print("youtube search failed: %s: %s" % (type(e).__name__, e))
+            results = None
+            self.voice_status = str(e)[:80] if isinstance(e, RuntimeError) else "Search failed. Check Wi-Fi."
+        self.live_render.loading = False
+        if results:
+            self.live_render.results = results
+        self.live_render.refresh()
+
+    def results_page(self, results):
+        page = YouTubeResultsPage(self, results, self.live_render.query)
+        self.live_render = SearchRendering("", 0)    # a fresh search next time
+        return page
+
+
 class YouTubePage(NewsPage):
     """Latest videos from features.YOUTUBE_CHANNELS, 3 per screen. Select plays."""
     def __init__(self, previous_page):
-        MenuPage.__init__(self, "YouTube", previous_page, has_sub_page=True)
+        MenuPage.__init__(self, "Latest Videos", previous_page, has_sub_page=True)
         self.index = self.start = 0
         self.live_render = NewsRendering(self)
+
+    def items(self):
+        return youtube.videos()
 
     def render(self):
         youtube.refresh()
@@ -1649,14 +1953,14 @@ class YouTubePage(NewsPage):
 
     def nav_up(self):
         self.index += 1
-        self._clamp(len(youtube.videos()))
+        self._clamp(len(self.items()))
 
     def nav_down(self):
         self.index -= 1
-        self._clamp(len(youtube.videos()))
+        self._clamp(len(self.items()))
 
     def nav_select(self):
-        items = youtube.videos()
+        items = self.items()
         if not items:
             youtube.refresh(force=True)
             return self
@@ -1669,12 +1973,35 @@ class YouTubePage(NewsPage):
     def state_key(self):
         return (self.index, self.start, youtube.version)
 
+    def note(self, items):
+        return youtube.status or ("" if items else "Loading videos...")
+
     def compose(self, theme, size, info):
-        items = youtube.videos()
+        items = self.items()
         self._clamp(max(1, len(items)))
         return news.render_list(theme, size, items, self.index, self.start, info, title="YouTube",
                                 meta=lambda v: "%s  \u2022  %s" % (v.get("channel", ""), news.ago(v.get("published"))),
-                                note=youtube.status or ("" if items else "Loading videos..."))
+                                note=self.note(items))
+
+
+class YouTubeResultsPage(YouTubePage):
+    """Search results, shown and played like Latest Videos."""
+    def __init__(self, previous_page, results, query):
+        super().__init__(previous_page)
+        self.results = results
+        self.header = query
+
+    def items(self):
+        return self.results
+
+    def render(self):
+        return self.live_render
+
+    def nav_play(self):
+        pass
+
+    def note(self, items):
+        return "" if items else "No videos found."
 
 
 class YouTubeVideoPage(MenuPage):
@@ -1821,10 +2148,76 @@ class VinylPage(MenuPage):
         return img
 
 
+class ShutDownPage(MenuPage):
+    """Last home-menu item. Asks first: select powers the iPod off, menu cancels."""
+    def __init__(self, previous_page):
+        super().__init__("Shut Down", previous_page, has_sub_page=True)
+        self.live_render = NewsRendering(self)
+        self.shutting_down = False
+
+    def render(self):
+        return self.live_render
+
+    def nav_select(self):
+        if not self.shutting_down:
+            self.shutting_down = True
+            threading.Thread(target=self._power_off, daemon=True).start()
+        return self
+
+    def _power_off(self):
+        import os, time
+        try:
+            youtube.stop()
+            vinyl.close()
+            podcast_player.stop()      # saves the podcast position
+            music_player.stop()
+            music_player.stop_all_players()
+        except Exception as e:
+            print("shut down: stopping players failed:", e)
+        os.sync()
+        time.sleep(1.5)                # let "Shutting down..." show first
+        subprocess.run(["sudo", "shutdown", "-h", "now"])
+
+    def nav_back(self):
+        if self.shutting_down:
+            return self
+        return self.previous_page
+
+    def state_key(self):
+        return (self.shutting_down,)
+
+    def compose(self, theme, size, info):
+        from PIL import ImageDraw
+        st = themes.STYLE[theme]
+        img = themes.render_frame(theme, size, "Shut Down", *info)
+        x0, y0, x1, y1 = [int(v) for v in themes.content_box(theme, size)]
+        d = ImageDraw.Draw(img)
+        cx, cy, r = (x0 + x1) // 2, y0 + int((y1 - y0) * 0.33), int((y1 - y0) * 0.16)
+        # power symbol
+        w = max(6, r // 5)
+        d.arc((cx - r, cy - r, cx + r, cy + r), start=-60, end=240, fill=st["text"], width=w)
+        d.line((cx, cy - r - w // 2, cx, cy - r // 6), fill=st["text"], width=w)
+        if self.shutting_down:
+            lines = [("Shutting down...", "bold", 26, st["text"]),
+                     ("Wait for the screen to go dark", "regular", 17, st["muted"]),
+                     ("before switching off power.", "regular", 17, st["muted"])]
+        else:
+            lines = [("Shut down the iPod?", "bold", 26, st["text"]),
+                     ("Select to shut down", "regular", 19, st["text"]),
+                     ("Menu to cancel", "regular", 19, st["muted"])]
+        y = cy + r + 34
+        for text, kind, size_, col in lines:
+            f = themes.font(kind, size_)
+            d.text(((x0 + x1 - d.textlength(text, font=f)) // 2, y), text, font=f, fill=col)
+            y += size_ + 14
+        return img
+
+
 class SettingsPage(MenuPage):
     def __init__(self, previous_page, root):
         super().__init__("Settings", previous_page, has_sub_page=True)
-        self.pages = [HomepageSettingsPage(self, root), WifiPage(self), BluetoothPage(self), ThemeSettingsPage(self), SystemPage(self)]
+        self.pages = [HomepageSettingsPage(self, root), WifiPage(self), BluetoothPage(self), ThemeSettingsPage(self),
+                      BacklightSettingsPage(self), SystemPage(self)]
 
     def total_size(self):
         return len(self.pages)
@@ -1848,13 +2241,15 @@ class RootPage(MenuPage):
         self.home_items = library + [
             ("Podcasts", PodcastsHomePage(self)),
             ("News", NewsPage(self)),
-            ("YouTube", YouTubePage(self)),
+            ("Google", GooglePage(self)),
+            ("YouTube", YouTubeHomePage(self)),
             ("Vinyl Stream", VinylPage(self)),
             ("Weather", WeatherPage(self)),
             ("Pier Cam", PierCamPage(self)),
             ("Games", GamesPage(self)),
         ]
         self.settings_page = SettingsPage(self, self)
+        self.shut_down_page = ShutDownPage(self)
         self.now_playing_page = NowPlayingPage(self, "Now Playing", NowPlayingCommand())
         self.index = 0
         self.page_start = 0
@@ -1862,6 +2257,7 @@ class RootPage(MenuPage):
     def get_pages(self):
         pages = [page for label, page in self.home_items if not settings.is_hidden(label)]
         pages.append(self.settings_page)    # always shown, so nothing gets locked out
+        pages.append(self.shut_down_page)   # always last
         if spotify_manager.DATASTORE.now_playing:
             pages.insert(0, self.now_playing_page)   # top of the list while something plays
         return pages

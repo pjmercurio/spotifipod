@@ -29,9 +29,10 @@ class Show:
 
 
 class Episode:
-    __slots__ = ["title", "audio_url", "duration_ms", "published", "show_name", "publisher"]
+    __slots__ = ["title", "audio_url", "duration_ms", "published", "show_name", "publisher", "image"]
 
-    def __init__(self, title, audio_url, duration_ms, published, show_name, publisher):
+    def __init__(self, title, audio_url, duration_ms, published, show_name, publisher, image=None):
+        self.image = image          # artwork URL (the episode's own, else the show's)
         self.title = title
         self.audio_url = audio_url
         self.duration_ms = duration_ms
@@ -108,6 +109,13 @@ def _parse_duration(text):
 _feed_cache = {}
 
 
+def _image_url(el):
+    """The itunes:image href of a channel or item, or None."""
+    img = el.find(ITUNES_NS + "image")
+    href = (img.get("href") or "").strip() if img is not None else ""
+    return href if href.startswith("http") else None
+
+
 def episodes(show, limit=50):
     """Newest episodes from the show's RSS feed (cached for 30 minutes)."""
     cached = _feed_cache.get(show.feed_url)
@@ -117,6 +125,9 @@ def episodes(show, limit=50):
     channel = root.find("channel")
     eps = []
     if channel is not None:
+        show_image = _image_url(channel)
+        if show_image is None:
+            show_image = (channel.findtext("image/url") or "").strip() or None
         for item in channel.findall("item"):
             enc = item.find("enclosure")
             url = enc.get("url") if enc is not None else None
@@ -125,7 +136,7 @@ def episodes(show, limit=50):
             title = (item.findtext("title") or "Episode").strip()
             dur = _parse_duration(item.findtext(ITUNES_NS + "duration"))
             eps.append(Episode(title, url, dur, (item.findtext("pubDate") or "").strip(),
-                               show.name, show.publisher))
+                               show.name, show.publisher, _image_url(item) or show_image))
             if len(eps) >= limit:
                 break
     _feed_cache[show.feed_url] = (time.time(), eps)

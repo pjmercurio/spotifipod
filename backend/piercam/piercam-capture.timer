@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly Pier Cam photo
+
+[Timer]
+OnCalendar=*-*-* *:02:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

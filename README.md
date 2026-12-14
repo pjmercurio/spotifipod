@@ -52,10 +52,10 @@ network; the tide station and surf spot can be pinned in `features.py`.
 </p>
 
 ### Pier Cam
-A live underwater camera, full screen.
+Photos from the Scripps Pier underwater camera, one every daylight hour. The newest shows first; turn the wheel to step back through older ones. The photos come from a small backend on a separate Pi 4 (the Pi Zero can't decode the camera's 1080p stream itself); see [backend/piercam](backend/piercam/README.md).
 
 ### Games
-Four original games, with best scores saved:
+Six original games, with best scores saved:
 
 | | |
 |---|---|
@@ -63,6 +63,8 @@ Four original games, with best scores saved:
 | <img src="docs/screenshots/framed/skyguard.png" width="230" alt="Sky Guard"> | <img src="docs/screenshots/framed/subhunt.png" width="230" alt="Subhunt"> |
 | **Rebound**: a brick-breaker; clear each wall with the paddle. | **Solitaire**: Klondike, draw one; select picks up and drops cards, play sends a card home. |
 | <img src="docs/screenshots/framed/rebound.png" width="230" alt="Rebound"> | <img src="docs/screenshots/framed/solitaire.png" width="230" alt="Solitaire"> |
+| **Coastline**: a sunset road racer; the car drives itself, the wheel steers. Reach checkpoints for more time. | **Ridge Run**: an endless runner; select jumps (press again for a double jump) over rocks, logs and gaps. Watch for owls. |
+| <img src="docs/screenshots/framed/coastline.png" width="230" alt="Coastline"> | <img src="docs/screenshots/framed/ridgerun.png" width="230" alt="Ridge Run"> |
 
 ### Settings and system
 - **Themes**: iPod (classic white and blue), Glass, and the original Spotify look.
@@ -80,6 +82,18 @@ Four original games, with best scores saved:
 | Menu | Back | Close | Back |
 | Play/pause | | Play or pause; drops or lifts the stylus in Vinyl Stream | Pause, or a game-specific action |
 | Next / previous | | Skip; switch weather pages | |
+
+## Repository layout
+
+| Path | What's there |
+|---|---|
+| [`frontend/`](frontend/) | The iPod app. Start it with `python3 spotifypod.py` (UI), `view_model.py` (menus and pages) |
+| `frontend/games/` | The wheel games, one module each |
+| `frontend/assets/` | Images and the YouTube player page the app loads |
+| [`clickwheel/`](clickwheel/) | C program that reads the click wheel and sends button events to the app |
+| [`setup/`](setup/) | Rebuilding the iPod on a fresh SD card, plus the backlight and voice-mic services |
+| [`backend/piercam/`](backend/piercam/) | Pier Cam capture job and photo API, run on a separate Pi |
+| [`docs/`](docs/) | README screenshots and the tool that frames them |
 
 ## Hardware
 - Raspberry Pi Zero 2 W running Raspberry Pi OS (Bullseye)
@@ -104,3 +118,8 @@ Edit [`frontend/features.py`](frontend/features.py):
 | `TIDE_STATION` | NOAA station ID, or `None` for the nearest |
 | `SURF_SPOT` | `(lat, lon, name)`, or `None` for your location |
 | `SPOTIFY_ENABLED` | Turns the original Spotify client back on |
+
+Spotify's app keys are never stored in the repo. Set `SPOTIPY_CLIENT_ID` and
+`SPOTIPY_CLIENT_SECRET` (and optionally `SPOTIPY_REDIRECT_URI`) in the environment; on the
+iPod they go in `/etc/xdg/openbox/environment`. Other keys live in `~/.config/spotifypod/`
+on the iPod (`gemini_key`, `youtube_key`, `piercam_key`).

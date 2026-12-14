@@ -2,7 +2,6 @@ import spotipy
 import datastore
 from spotipy.oauth2 import SpotifyOAuth
 from spotipy.oauth2 import SpotifyClientCredentials
-# from client_secrets import client_id, client_secret, redirect_url
 import threading
 import podcast_player
 import music_player
@@ -10,10 +9,13 @@ import features
 import time
 import concurrent.futures
 import requests
+import os
 
-client_id='REMOVED'
-client_secret='REMOVED'   
-redirect_url='http://127.0.0.1:8888/callback'
+# Spotify app keys come from the environment, never from this file.
+# On the iPod they are set in /etc/xdg/openbox/environment.
+client_id = os.environ.get("SPOTIPY_CLIENT_ID")
+client_secret = os.environ.get("SPOTIPY_CLIENT_SECRET")
+redirect_url = os.environ.get("SPOTIPY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
 
 class UserDevice():
     __slots__ = ['id', 'name', 'is_active']
@@ -109,7 +111,16 @@ scope = "user-follow-read," \
 
 DATASTORE = datastore.Datastore()
 
-sp = spotipy.Spotify(auth_manager=SpotifyOAuth(client_id=client_id, client_secret=client_secret, redirect_uri=redirect_url, scope=scope))
+class _NoSpotify:
+    """Stands in for the Spotify client when no keys are set, so the app still starts."""
+    def __getattr__(self, name):
+        raise RuntimeError("Spotify keys not set: export SPOTIPY_CLIENT_ID and SPOTIPY_CLIENT_SECRET")
+
+if client_id and client_secret:
+    sp = spotipy.Spotify(auth_manager=SpotifyOAuth(client_id=client_id, client_secret=client_secret, redirect_uri=redirect_url, scope=scope))
+else:
+    print("Spotify keys not set (SPOTIPY_CLIENT_ID / SPOTIPY_CLIENT_SECRET); Spotify is off")
+    sp = _NoSpotify()
 
 pageSize = 50
 has_internet = False

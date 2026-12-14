@@ -222,10 +222,8 @@ def _refresh_output():
             alias = re.search(r"Alias: (.+)", _ctl("info", mac))
             _output["name"] = alias.group(1).strip() if alias else "Bluetooth"
             _output["bluetooth"] = True
-        elif sink:
-            _output["name"] = "Pi speaker"
         else:
-            _output["name"] = ""
+            _output["name"] = ""     # the Pi has no speaker: only Bluetooth counts as an output
     except Exception as e:
         print(f"output check failed: {e}")
         _output["name"] = ""
@@ -235,7 +233,7 @@ def _refresh_output():
 
 
 def output_name(max_age=5):
-    """Name of the current audio output ("AirPods Pro", "Pi speaker"). Never blocks:
+    """Name of the current audio output ("AirPods Pro"), or "" without a Bluetooth device. Never blocks:
     returns the last known value and refreshes it in the background."""
     if not _output["busy"] and time.time() - _output["checked"] > max_age:
         _output["busy"] = True
@@ -251,7 +249,7 @@ def bluetooth_connected(max_age=5):
 
 # --- Volume, for the click wheel on the Now Playing screen ------------------
 VOLUME_STEP = 5
-VOLUME_MAX = 150  # above 100% PulseAudio boosts digitally; can distort on some speakers
+VOLUME_MAX = 100  # no digital boost above 100%: it distorts
 _vol = {"sink": None, "pct": None, "shown_until": 0.0}
 _vol_q = queue.Queue()
 
@@ -260,6 +258,55 @@ def _default_sink():
     info = subprocess.run(["pactl", "info"], capture_output=True, text=True, env=_PULSE_ENV, timeout=3).stdout
     m = re.search(r"Default Sink: (\S+)", info)
     return m.group(1) if m else None
+
+
+# The speaker has its own amplifier volume (Bluetooth "absolute volume", AVRCP),
+# separate from the level of the audio sent to it. PulseAudio 14 never sets it, so
+# it can sit low while the wheel only changed the digital level. When BlueZ offers
+# it (MediaTransport1.Volume, 0-127), the wheel sets the speaker's own volume and the
+# audio goes out at full level (100%, never boosted).
+def _transport(sink):
+    """D-Bus path of the speaker's audio transport for a bluez sink, or None."""
+    m = re.match(r"bluez_sink\.([0-9A-F_]{17})\.", sink or "")
+    if not m:
+        return None
+    dev = "/org/bluez/hci0/dev_" + m.group(1) + "/"
+    out = subprocess.run(["busctl", "--list", "tree", "org.bluez"], capture_output=True, text=True, timeout=3).stdout
+    for line in out.split():
+        if line.startswith(dev) and re.match(r"fd\d+$", line[len(dev):]):
+            return line
+    return None
+
+
+def _transport_volume(path):
+    out = subprocess.run(["busctl", "get-property", "org.bluez", path, "org.bluez.MediaTransport1", "Volume"],
+                         capture_output=True, text=True, timeout=3).stdout.split()
+    return int(out[1]) if len(out) == 2 and out[1].isdigit() else None
+
+
+def _set_transport_volume(path, value):
+    subprocess.run(["busctl", "set-property", "org.bluez", path, "org.bluez.MediaTransport1", "Volume", "q",
+                    str(max(0, min(127, int(value))))], timeout=3)
+
+
+def _read_volume(sink):
+    """Wheel percent: the speaker's own volume, else the digital level."""
+    path = _transport(sink)
+    tv = _transport_volume(path) if path else None
+    if tv is None:
+        return min(VOLUME_MAX, _sink_volume(sink))
+    return round(tv * 100 / 127)
+
+
+def _apply_volume(sink, pct):
+    path = _transport(sink)
+    pct = min(pct, VOLUME_MAX)
+    if path and _transport_volume(path) is not None:
+        _set_transport_volume(path, round(pct * 127 / 100))
+        digital = 100
+    else:
+        digital = pct
+    subprocess.run(["pactl", "set-sink-volume", sink, "%d%%" % digital], env=_PULSE_ENV, timeout=3)
 
 
 def _sink_volume(sink):
@@ -284,9 +331,9 @@ def _volume_worker():
             if not sink:
                 continue
             if sink != _vol["sink"] or _vol["pct"] is None:
-                _vol.update(sink=sink, pct=_sink_volume(sink))
+                _vol.update(sink=sink, pct=_read_volume(sink))
             pct = max(0, min(VOLUME_MAX, _vol["pct"] + step))
-            subprocess.run(["pactl", "set-sink-volume", sink, "%d%%" % pct], env=_PULSE_ENV, timeout=3)
+            _apply_volume(sink, pct)
             _vol["pct"] = pct
         except Exception as e:
             print(f"volume change failed: {e}")
@@ -301,10 +348,32 @@ def change_volume(steps):
     _vol_q.put(steps * VOLUME_STEP)
 
 
+def volume_percent(max_age=5):
+    """Current output volume in percent, or None until first read. Never blocks:
+    returns the last known value and re-reads it in the background."""
+    recently_changed = time.time() < _vol["shown_until"]
+    if not recently_changed and not _vol.get("busy") and time.time() - _vol.get("checked", 0) > max_age:
+        _vol["busy"] = True
+
+        def work():
+            try:
+                sink = _default_sink()
+                if sink and time.time() >= _vol["shown_until"]:   # don't undo a wheel change
+                    _vol.update(sink=sink, pct=_read_volume(sink))
+            except Exception as e:
+                print(f"volume read failed: {e}")
+            finally:
+                _vol["checked"] = time.time()
+                _vol["busy"] = False
+
+        threading.Thread(target=work, daemon=True).start()
+    return _vol["pct"]
+
+
 def volume_message():
     """ "Volume 85%" for a moment after the wheel moves, else ""."""
     if time.time() < _vol["shown_until"] and _vol["pct"] is not None:
-        return "Volume %d%%%s" % (_vol["pct"], " boost" if _vol["pct"] > 100 else "")
+        return "Volume %d%%" % _vol["pct"]
     return ""
 
 

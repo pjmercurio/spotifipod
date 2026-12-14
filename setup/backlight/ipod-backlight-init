@@ -1,0 +1,26 @@
+#!/bin/sh
+# LCD backlight (GPIO 18, hardware PWM channel 0).
+#   ipod-backlight-init          light it at full brightness early in boot
+#   ipod-backlight-init reclaim  run after the click wheel starts: its pigpio
+#       library switches the PWM block to "serialiser" mode at startup, which
+#       ignores the brightness value and makes the backlight flicker.
+#       Re-claiming the channel puts it back in normal PWM mode, keeping the
+#       current brightness.
+# Needs "dtoverlay=pwm,pin=18,func=2" and "dtparam=audio=off" in /boot/config.txt.
+CHIP=/sys/class/pwm/pwmchip0
+PERIOD=100000
+i=0; while [ ! -d $CHIP ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+[ -d $CHIP ] || exit 0
+DUTY=$PERIOD
+if [ "$1" = reclaim ]; then
+    sleep 3                                  # let pigpio finish initialising
+    [ -r $CHIP/pwm0/duty_cycle ] && DUTY=$(cat $CHIP/pwm0/duty_cycle)
+    [ -d $CHIP/pwm0 ] && echo 0 > $CHIP/unexport
+fi
+[ -d $CHIP/pwm0 ] || echo 0 > $CHIP/export
+i=0; while [ ! -w $CHIP/pwm0/period ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done
+echo 0 > $CHIP/pwm0/enable 2>/dev/null   # off, then on below: Linux skips an "on" it thinks is already on
+echo 0 > $CHIP/pwm0/duty_cycle
+echo $PERIOD > $CHIP/pwm0/period
+echo $DUTY > $CHIP/pwm0/duty_cycle
+echo 1 > $CHIP/pwm0/enable

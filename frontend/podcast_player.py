@@ -149,6 +149,7 @@ def now_playing():
     return {
         "name": ep.title if not buffering else "Loading... " + ep.title,
         "track_uri": ep.audio_url,
+        "art_url": getattr(ep, "image", None),
         "artist": ep.publisher or ep.show_name,
         "album": ep.show_name,
         "duration": max(1, duration_ms),
