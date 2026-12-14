@@ -16,13 +16,14 @@ ITUNES_NS = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 
 
 class Show:
-    __slots__ = ["name", "publisher", "feed_url", "itunes_id"]
+    __slots__ = ["name", "publisher", "feed_url", "itunes_id", "artwork"]
 
-    def __init__(self, name, publisher, feed_url, itunes_id=None):
+    def __init__(self, name, publisher, feed_url, itunes_id=None, artwork=None):
         self.name = name
         self.publisher = publisher
         self.feed_url = feed_url
         self.itunes_id = itunes_id
+        self.artwork = artwork      # artwork URL from Apple's directory, if known
 
     def to_dict(self):
         return {k: getattr(self, k) for k in self.__slots__}
@@ -55,7 +56,8 @@ def _show_from_itunes(item):
     if not item.get("feedUrl"):
         return None
     return Show(item.get("collectionName") or item.get("trackName") or "Podcast",
-                item.get("artistName") or "", item["feedUrl"], item.get("collectionId"))
+                item.get("artistName") or "", item["feedUrl"], item.get("collectionId"),
+                item.get("artworkUrl600") or item.get("artworkUrl100"))
 
 
 def search(query, limit=25):

@@ -15,7 +15,7 @@ import re
 import threading
 import time
 
-from features import MUSIC_DIR
+from features import MUSIC_DIR, PLAYLIST_DIR
 
 INDEX_PATH = os.path.expanduser("~/.cache/spotifypod/music_index.json")
 AUDIO_EXTENSIONS = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", ".aiff", ".aif", ".wma"}
@@ -193,6 +193,57 @@ def albums():
 
 def songs():
     return sorted((t for a in artists() for al in a.albums for t in al.tracks), key=lambda t: _sort_key(t.title))
+
+
+# ---------------------------------------------------------------------------
+# Playlists: .m3u / .m3u8 files in PLAYLIST_DIR
+# ---------------------------------------------------------------------------
+PLAYLIST_EXTENSIONS = (".m3u", ".m3u8")
+
+
+def playlists():
+    """(name, file path) for each playlist file, sorted by name."""
+    try:
+        names = os.listdir(PLAYLIST_DIR)
+    except OSError:
+        return []
+    found = [(os.path.splitext(n)[0], os.path.join(PLAYLIST_DIR, n)) for n in names
+             if not n.startswith(".") and n.lower().endswith(PLAYLIST_EXTENSIONS)]
+    return sorted(found, key=lambda p: _sort_key(p[0]))
+
+
+def playlist_tracks(path):
+    """The playlist's songs, in order. Songs from the library keep their title, artist
+    and album; entries that point elsewhere use the file name. A song that can't be
+    found at its path is matched to a library song with the same file name (handy
+    for playlists exported on another computer), or else skipped."""
+    by_path, by_name = {}, {}
+    for a in artists():
+        for al in a.albums:
+            for t in al.tracks:
+                by_path[t.path] = t
+                by_name.setdefault(os.path.basename(t.path).lower(), t)
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    base = os.path.dirname(path)
+    tracks = []
+    for line in lines:
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        entry = entry.replace("\\", "/")
+        full = os.path.normpath(entry if os.path.isabs(entry) else os.path.join(base, entry))
+        if full in by_path:
+            tracks.append(by_path[full])
+        elif os.path.isfile(full) and _is_audio(os.path.basename(full)):
+            number, title = _parse_filename(os.path.basename(full))
+            tracks.append(Track(title, "", "", full, number))
+        elif os.path.basename(full).lower() in by_name:
+            tracks.append(by_name[os.path.basename(full).lower()])
+    return tracks
 
 
 if __name__ == "__main__":

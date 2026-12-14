@@ -10,6 +10,10 @@ SPOTIFY_ENABLED = False
 # Local music lives here as  <Artist>/<Album>/<song files>
 MUSIC_DIR = "/home/pi/Music/iPod Music"
 
+# Music > Playlists: .m3u / .m3u8 files here (kept outside MUSIC_DIR so the folder
+# isn't read as an artist). Each line is a song path, absolute or relative to the file.
+PLAYLIST_DIR = "/home/pi/Music/Playlists"
+
 # News: any RSS feed with media:thumbnail images works
 NEWS_FEED = "https://feeds.bbci.co.uk/news/rss.xml"
 NEWS_SOURCE = "BBC News"

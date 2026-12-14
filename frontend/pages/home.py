@@ -10,7 +10,7 @@ import threading
 from pages.app import GooglePage, NewsPage, PierCamPage, VinylPage, WeatherPage, YouTubeHomePage
 from pages.base import MENU_PAGE_SIZE, MenuPage, NowPlayingCommand, NowPlayingPage, SearchPage, _online
 from pages.game import GamesPage
-from pages.music import AlbumsPage, ArtistsPage, LocalAlbumsPage, LocalArtistsPage, LocalSongsPage, NewReleasesPage, PlaylistsPage
+from pages.music import AlbumsPage, ArtistsPage, MusicPage, NewReleasesPage, PlaylistsPage
 from pages.podcast import PodcastsHomePage
 from pages.settings import SettingsPage, ShutDownPage
 
@@ -57,8 +57,7 @@ class RootPage(MenuPage):
                        ("Search", SearchPage(self))]
         else:
             title = "Paul's iPod"
-            library = [("Artists", LocalArtistsPage(self)), ("Albums", LocalAlbumsPage(self)),
-                       ("Songs", LocalSongsPage(self))]
+            library = [("Music", MusicPage(self))]
         super().__init__(title, previous_page, has_sub_page=True)
         # (label, page): the main menu items that Settings > Homepage can hide
         self.home_items = library + [

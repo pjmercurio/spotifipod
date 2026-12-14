@@ -319,3 +319,36 @@ class LocalSongsPage(LocalTrackListPage):
 
     def __init__(self, previous_page):
         super().__init__("Songs", previous_page, local_music.songs, "All Songs", show_artist=True)
+
+
+class LocalPlaylistsPage(AsyncListPage):
+    empty_message = "Add .m3u playlists to ~/Music/Playlists"
+
+    def __init__(self, previous_page):
+        super().__init__("Playlists", previous_page)
+
+    def load_items(self):
+        return local_music.playlists()
+
+    def item_page(self, index):
+        name, path = self.items[index]
+        return LocalTrackListPage(name, self, lambda: local_music.playlist_tracks(path), name, show_artist=True)
+
+
+class MusicPage(MenuPage):
+    """Music on the home menu: Artists, Albums, Songs and Playlists."""
+    def __init__(self, previous_page):
+        super().__init__("Music", previous_page, has_sub_page=True)
+        self.pages = [LocalArtistsPage(self), LocalAlbumsPage(self), LocalSongsPage(self), LocalPlaylistsPage(self)]
+
+    def total_size(self):
+        return len(self.pages)
+
+    def page_at(self, index):
+        return self.pages[index]
+
+    def nav_select(self):
+        page = self.pages[self.index]
+        if isinstance(page, LocalPlaylistsPage):
+            page.reload()  # pick up playlist files added since last time
+        return page
