@@ -29,11 +29,13 @@ The original Spotify client is still in the code but turned off (`SPOTIFY_ENABLE
 </p>
 
 ### News
-<img src="docs/screenshots/framed/news.png" width="230" align="right" alt="News">
-
 Top stories from BBC News, three per screen with thumbnails. Select a story to read the full
 article, scrolled with the wheel. The feed is configurable (`NEWS_FEED`).
-<br clear="right">
+
+<p>
+  <img src="docs/screenshots/framed/news.png" width="230" alt="News: top stories">
+  <img src="docs/screenshots/framed/news-story.png" width="230" alt="News: a full story">
+</p>
 
 ### Google
 Ask a question and get a short answer from Gemini, with current events looked up on Google
