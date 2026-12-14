@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-import youtube
+from apps import youtube
 
 URL = "https://paulmercur.io/vinyl-streamer/"
 MIN_FREE_MB = 50
@@ -25,8 +25,8 @@ error = ""
 def open_page():
     global _proc, error
     close()
-    import music_player
-    import podcast_player
+    from playback import music_player
+    from playback import podcast_player
     podcast_player.stop()
     music_player.stop()
     music_player.stop_all_players()
@@ -138,7 +138,7 @@ def _start_audio():
     silent. mpv's socket name lets music_player.stop_all_players() stop it too."""
     global _audio
     _stop_audio()
-    import music_player
+    from playback import music_player
     _audio = subprocess.Popen(["mpv", "--no-video", "--no-terminal", "--ao=pulse", "--idle=no",
                                "--cache=yes", "--demuxer-max-bytes=2MiB",
                                "--input-ipc-server=/tmp/spotifypod-vinyl", STREAM_URL],
@@ -181,8 +181,9 @@ def toggle_arm():
     else:
         _stop_audio()
     # in its own process: X calls from inside the app once deadlocked tkinter
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "drag", str(-DRAG_PX if down else DRAG_PX)],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, DISPLAY=":0"))
+    # run as "python3 -m apps.vinyl" from frontend/ so its imports resolve
+    subprocess.Popen([sys.executable, "-m", "apps.vinyl", "drag", str(-DRAG_PX if down else DRAG_PX)],
+                     cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, DISPLAY=":0"))
 
 
 if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "drag":

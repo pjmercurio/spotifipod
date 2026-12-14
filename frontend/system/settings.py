@@ -7,7 +7,7 @@ import json
 import os
 import threading
 
-import storage
+from system import storage
 
 PATH = os.path.expanduser("~/.config/spotifypod/settings.json")
 THEMES = [("spotify", "Spotify"), ("ipod", "iPod"), ("glass", "Glass")]

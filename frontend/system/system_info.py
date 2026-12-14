@@ -148,7 +148,7 @@ def stats():
 
     uptime = float((_read("/proc/uptime", "0") or "0").split()[0])
     try:
-        import local_music
+        from playback import local_music
         songs = sum(len(a.tracks) for a in local_music.artists())
         extra = "  %d songs" % songs
     except Exception:

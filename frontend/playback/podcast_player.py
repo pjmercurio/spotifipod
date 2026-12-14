@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 
-import podcasts
+from playback import podcasts
 
 SOCKET_PATH = "/tmp/spotifypod-mpv.sock"
 SKIP_FORWARD_S = 30
@@ -60,14 +60,14 @@ def is_active():
 
 def play(episode, track_index=-1, track_total=0):
     """Start an episode, resuming where it was left off. Replaces whatever was playing."""
-    import music_player
+    from playback import music_player
     with music_player._play_lock:   # shared with songs: one start at a time
         _play(episode, track_index, track_total)
 
 
 def _play(episode, track_index, track_total):
     global _proc, _current
-    import music_player
+    from playback import music_player
     music_player.stop()
     stop()
     music_player.stop_all_players()   # only one thing ever plays

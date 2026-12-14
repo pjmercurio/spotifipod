@@ -126,13 +126,13 @@ def has_brightness():
 
 def level():
     """Saved brightness in percent."""
-    import settings
+    from system import settings
     value = settings.get("backlight_level")
     return value if value in dict(LEVELS) else DEFAULT_LEVEL
 
 
 def set_level(pct):
-    import settings
+    from system import settings
     settings.set("backlight_level", pct)
     with _lock:
         if _on:
@@ -141,6 +141,6 @@ def set_level(pct):
 
 def timeout_seconds():
     """Seconds without input before the screen sleeps."""
-    import settings
+    from system import settings
     value = settings.get("screen_timeout")
     return value if value in dict(TIMEOUTS) else DEFAULT_TIMEOUT

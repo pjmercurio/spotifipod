@@ -20,8 +20,8 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import features
-import news
-import storage
+from apps import news
+from system import storage
 
 CACHE = os.path.expanduser("~/.cache/spotifypod/youtube")
 FEED_FILE = os.path.join(CACHE, "feed.json")
@@ -248,7 +248,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         if url.path == "/player":
-            with open(os.path.join(HERE, "assets", "youtube_player.html"), encoding="utf-8") as f:
+            with open(os.path.join(os.path.dirname(HERE), "assets", "youtube_player.html"), encoding="utf-8") as f:
                 self._send(f.read(), "text/html")
         elif url.path == "/cmd":
             self._send(_cmd.pop(0) if _cmd else "")
@@ -286,8 +286,8 @@ def play(video):
     """Open the video full-screen. Stops music/podcasts first: one thing plays at a time."""
     global _proc, error
     stop()
-    import music_player
-    import podcast_player
+    from playback import music_player
+    from playback import podcast_player
     podcast_player.stop()
     music_player.stop()
     music_player.stop_all_players()

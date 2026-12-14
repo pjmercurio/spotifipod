@@ -14,17 +14,20 @@ import time
 from datetime import timedelta
 from select import select
 # from tkinter import ttk, simpledialog
-from view_model import *
-import backlight
-import bt_audio
-import cover_art
+from pages.app import PIER_CAM_STATUS
+from pages.base import GAME_RENDER, LINE_HIGHLIGHT, LINE_NORMAL, MENU_PAGE_SIZE, MENU_RENDER_TYPE, NEWS_RENDER, NOW_PLAYING_RENDER, NowPlayingPage, PIERCAM_RENDER, SEARCH_RENDER, SYSTEM_RENDER, WEATHER_RENDER, _header_info
+from pages.home import RootPage, start_refresh
+from pages.music import SearchResultsPage
+from system import backlight
+from system import bt_audio
+from playback import cover_art
 import spotify_manager
 from PIL import ImageTk, Image, ImageDraw
 from sys import platform
 # from wifi import Cell
 import os
-import view_model
-import settings
+from system import wifi
+from system import settings
 import themes
   
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -68,7 +71,7 @@ screen_on = True
     
 #     return max(4, min(menu_size, 8))  # Minimum 4, Maximum 8
 
-# view_model.MENU_PAGE_SIZE = calculate_menu_size()
+# MENU_PAGE_SIZE = calculate_menu_size()
 
 swallow_until_release = False   # the press that woke the screen does nothing else
 
@@ -323,7 +326,7 @@ class SearchFrame(tk.Frame):
         status = "Searching..." if loading else (getattr(typing_page, "voice_status", "") or status or "")
         img = text_entry.render(settings.theme(), (W, H), self.title,
                                 "" if getattr(typing_page, "listening", False) else r.query, chars,
-                                r.active_char % len(chars), view_model._header_info(),
+                                r.active_char % len(chars), _header_info(),
                                 typing_page.entry_hints(), typing_page.entry_placeholder(), status)
         self.photo = ImageTk.PhotoImage(img)
         self.canvas.delete("all")
@@ -333,7 +336,7 @@ class SearchFrame(tk.Frame):
 
     def _poll(self, typing_page):
         """While listening: stop at the recording's time limit."""
-        import voice
+        from system import voice
         self.poll_after = None
         if typing_page is not page or not typing_page.listening:
             return
@@ -693,7 +696,7 @@ class PierCamFrame(tk.Frame):
             self.drawn_size = (W, H)
             self.draw_background(W, H)
             self.drawn_status = None
-        status = view_model.PIER_CAM_STATUS
+        status = PIER_CAM_STATUS
         if getattr(self, "drawn_status", None) != status:
             self.drawn_status = status
             c.delete("msg")
@@ -738,7 +741,7 @@ class ThemedMenuFrame(tk.Frame):
         self.drawn_key = key
         img = themes.render_menu(theme, (W, H), menu_render.header, lines, playing,
                                  menu_render.has_internet, menu_render.total_count,
-                                 menu_render.page_start, view_model.MENU_PAGE_SIZE, has_bt)
+                                 menu_render.page_start, MENU_PAGE_SIZE, has_bt)
         self.photo = ImageTk.PhotoImage(img)
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
@@ -1115,7 +1118,7 @@ class NowPlayingFrame(tk.Frame):
         name = bt_audio.output_name() if bt_audio.bluetooth_connected() else ""
         self.device_name_label.set_text(name or "No Bluetooth device")
         uri = (now_playing or {}).get("track_uri") or ""
-        import podcast_player, music_player
+        from playback import podcast_player, music_player
         if podcast_player.is_active():
             source = "Podcast"
         elif music_player.is_active() and uri.startswith("/"):
@@ -1182,7 +1185,7 @@ class NowPlayingFrame(tk.Frame):
             return
         theme = settings.theme()
         playing = None if not now_playing else bool(now_playing.get("is_playing"))
-        key = (theme, W, H, title, playing, view_model.wifi.is_connected(), bt_audio.bluetooth_connected())
+        key = (theme, W, H, title, playing, wifi.is_connected(), bt_audio.bluetooth_connected())
         if key == self.header_key:
             return
         self.header_key = key

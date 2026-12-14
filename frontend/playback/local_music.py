@@ -167,7 +167,7 @@ def load(force_rebuild=False):
             current = fingerprint()
             if raw is None or raw.get("fingerprint") != current:
                 raw = build_index()
-                import storage
+                from system import storage
                 storage.write_json(INDEX_PATH, raw)
                 print("Music index rebuilt in %.1fs (%s)" % (time.time() - t0, raw["fingerprint"].split("-")[0] + " songs"))
             else:

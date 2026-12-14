@@ -79,7 +79,7 @@ def play(queue, index=0, context=""):
 
 def _play(queue, index, context):
     global _proc, _queue, _context
-    import podcast_player
+    from playback import podcast_player
     podcast_player.stop()   # saves the podcast position first
     stop()
     stop_all_players()      # and anything else still playing

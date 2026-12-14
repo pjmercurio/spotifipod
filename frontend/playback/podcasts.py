@@ -156,7 +156,7 @@ def _load():
 
 
 def _save(data):
-    import storage
+    from system import storage
     storage.write_json(DATA_FILE, data)
 
 

@@ -15,21 +15,40 @@ The original Spotify client is still in the code but turned off (`SPOTIFY_ENABLE
 ## Features
 
 ### Music and podcasts
+<img src="docs/screenshots/framed/now-playing.png" width="230" align="right" alt="Now Playing">
+
 - **Local music library**: Artists, Albums and Songs, read from the music folder (`MUSIC_DIR`).
 - **Podcasts**: browse the top charts or search Apple's podcast directory, subscribe, and stream episodes, resuming where you left off. No account needed.
 - **One thing plays at a time**: starting a song, podcast, video or the vinyl stream stops whatever was playing. **Now Playing** sits at the top of the home menu while something plays.
-- **Now Playing screen** with a classic Mac "Aqua" progress bar in the iPod theme.
-- **Bluetooth audio**: pair speakers or headphones from the app; the last device reconnects on boot, and all audio follows the connected device.
+- **Now Playing screen** with cover art (podcast artwork too) and a classic Mac "Aqua" progress bar in the iPod theme. Turning the wheel slides a volume bar over the progress bar. Selecting the song or episode that's already playing just opens Now Playing.
+- **Bluetooth audio**: pair speakers or headphones from the app; the last device reconnects on boot, and all audio follows the connected device. The wheel sets the speaker's own volume, so it gets as loud as it does from a phone.
+<br clear="right">
 
 ### News
+<img src="docs/screenshots/framed/news.png" width="230" align="right" alt="News">
+
 Top stories from BBC News, three per screen with thumbnails. Select a story to read the full
 article, scrolled with the wheel. The feed is configurable (`NEWS_FEED`).
+<br clear="right">
+
+### Google
+Ask a question and get a short answer from Gemini, with current events looked up on Google
+News and Wikipedia first. Type with the wheel (select adds a letter, back deletes, forward
+adds a space, play asks) or, with nothing typed, press play and ask out loud through a
+Bluetooth speaker's or headset's microphone. The same typing screen and voice search work in
+Podcast and YouTube search. Needs a Gemini API key in `~/.config/spotifypod/gemini_key`.
+
+<p>
+  <img src="docs/screenshots/framed/google-typing.png" width="230" alt="Typing a question">
+  <img src="docs/screenshots/framed/google-answer.png" width="230" alt="Gemini's answer">
+</p>
 
 ### YouTube
 The latest videos from your channels (`YOUTUBE_CHANNELS`, as `@handles` or channel IDs),
 played full screen in YouTube's official embedded player. Play/pause pauses, next/previous
 skip 10 seconds, the wheel sets the volume and menu closes the video. Shorts are skipped. No
-account or API key needed.
+account or API key needed. **Search** finds any video; it needs a YouTube Data API key in
+`~/.config/spotifypod/youtube_key`.
 
 ### Vinyl Stream
 <img src="docs/screenshots/framed/vinyl-stream.png" width="230" align="right" alt="Vinyl Stream">
@@ -58,7 +77,7 @@ Photos from the Scripps Pier underwater camera, one every daylight hour. The new
 Six original games, with best scores saved:
 
 | | |
-|---|---|
+|:---:|:---:|
 | **Sky Guard**: turn the turret with the wheel and stop the parachutists landing. | **Subhunt**: slide the destroyer along the surface and drop depth charges on the subs. |
 | <img src="docs/screenshots/framed/skyguard.png" width="230" alt="Sky Guard"> | <img src="docs/screenshots/framed/subhunt.png" width="230" alt="Subhunt"> |
 | **Rebound**: a brick-breaker; clear each wall with the paddle. | **Solitaire**: Klondike, draw one; select picks up and drops cards, play sends a card home. |
@@ -87,7 +106,11 @@ Six original games, with best scores saved:
 
 | Path | What's there |
 |---|---|
-| [`frontend/`](frontend/) | The iPod app. Start it with `python3 spotifypod.py` (UI), `view_model.py` (menus and pages) |
+| [`frontend/`](frontend/) | The iPod app. Start it with `python3 spotifypod.py`; `features.py` holds the settings below |
+| `frontend/system/` | Hardware and saved state: Wi-Fi, Bluetooth audio, backlight, voice mic, user settings |
+| `frontend/playback/` | The music and podcast players, the music library, the podcast directory, cover art |
+| `frontend/pages/` | The screens behind each menu item, starting from the home menu (`home.py`) |
+| `frontend/apps/` | Home-menu apps: News, Weather (with tides and surf), YouTube, Vinyl Stream, Pier Cam, Google |
 | `frontend/games/` | The wheel games, one module each |
 | `frontend/assets/` | Images and the YouTube player page the app loads |
 | [`clickwheel/`](clickwheel/) | C program that reads the click wheel and sends button events to the app |

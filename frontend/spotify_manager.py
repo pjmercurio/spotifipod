@@ -3,8 +3,8 @@ import datastore
 from spotipy.oauth2 import SpotifyOAuth
 from spotipy.oauth2 import SpotifyClientCredentials
 import threading
-import podcast_player
-import music_player
+from playback import podcast_player
+from playback import music_player
 import features
 import time
 import concurrent.futures

@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 import features
-import storage
+from system import storage
 import themes
 
 CACHE = os.path.expanduser("~/.cache/spotifypod/news")
@@ -265,7 +265,7 @@ def fetch_large(story):
 def _prune(current):
     keep = {os.path.basename(FEED_FILE)}
     try:                                   # YouTube thumbnails live here too
-        import youtube
+        from apps import youtube
         keep.update(os.path.basename(_path(v["thumb"])) for v in youtube.videos() if v.get("thumb"))
     except Exception:
         pass

@@ -169,7 +169,7 @@ LAST_DEVICE_FILE = os.path.expanduser("~/.config/spotifypod/last_bt_device")
 
 def remember_last_device(mac):
     try:
-        import storage
+        from system import storage
         storage.write_text(LAST_DEVICE_FILE, mac.upper() + "\n")
     except OSError as e:
         print(f"could not save last device: {e}")

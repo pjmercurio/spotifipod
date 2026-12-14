@@ -13,7 +13,7 @@ import signal
 import subprocess
 import time
 
-import bt_audio
+from system import bt_audio
 
 WAV = "/tmp/spotifypod-voice.wav"
 MAX_SECONDS = 10

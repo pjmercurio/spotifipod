@@ -10,7 +10,7 @@ No tkinter in here, so it can be previewed anywhere:  python3 themes.py
 import os
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-LINE_NORMAL, LINE_HIGHLIGHT, LINE_TITLE = 0, 1, 2   # same as view_model
+LINE_NORMAL, LINE_HIGHLIGHT, LINE_TITLE = 0, 1, 2   # same as pages/base.py
 
 # Colors used to recolor the tkinter screens: bg, fg (main text/accents), fg2 (secondary)
 PALETTES = {

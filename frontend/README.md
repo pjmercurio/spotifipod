@@ -2,10 +2,14 @@
 
 To run: `python3 spotifypod.py`
 
-- `spotifypod.py`: the tkinter UI and wheel input
-- `view_model.py`: menus and pages
+- `spotifypod.py`: starts the app: the window, wheel input and drawing
+- `pages/`: every screen. `home.py` is the home menu; then `base` (shared building blocks), `music`, `podcast`, `settings`, `app` and `game`
+- `apps/`: the home-menu apps (News, Weather, YouTube, Vinyl Stream, Pier Cam, Google)
 - `games/`: the wheel games
+- `system/`: Wi-Fi, Bluetooth audio, backlight, voice mic, system stats, user settings, caches
+- `playback/`: the music and podcast players, the music library, the podcast directory, cover art
 - `assets/`: images and the YouTube player page
+- `features.py`: settings such as the music folder and news feed; `themes.py` and `text_entry.py` draw menus and the typing screen
 - `fake_wheel.py`: sends wheel presses to the running app, for testing
 
 ## Dependencies

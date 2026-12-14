@@ -1,5 +1,15 @@
+# Python and editor clutter
+__pycache__/
+*.pyc
 .DS_Store
+.vscode/
+
+# Secrets and local state: never commit these
+.env
+.cache
+.cache.*
 secrets.py
+*_key
 dump.db
 dump.rdb
 

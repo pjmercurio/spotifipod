@@ -18,8 +18,8 @@ import urllib.parse
 import urllib.request
 
 import features
-import storage
-import weather
+from system import storage
+from apps import weather
 
 CACHE = os.path.expanduser("~/.cache/spotifypod")
 STATION_FILE = os.path.join(CACHE, "tide_station.json")
